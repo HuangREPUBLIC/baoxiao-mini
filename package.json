@@ -1,0 +1,25 @@
+{
+  "name": "baoxiao-mini",
+  "version": "1.0.0",
+  "description": "费用报销：电脑网页 + 微信小程序。员工提交报销（PDF 发票为主，也收照片）→ 两个审批人任意一个审批 → 月底统计、确认已报销",
+  "type": "commonjs",
+  "main": "server/index.js",
+  "scripts": {
+    "start": "node --env-file-if-exists=.env server/index.js",
+    "dev": "node --env-file-if-exists=.env --watch server/index.js",
+    "test": "node test/run.js",
+    "create-admin": "node --env-file-if-exists=.env scripts/create-admin.js"
+  },
+  "engines": {
+    "node": ">=22"
+  },
+  "dependencies": {
+    "bcryptjs": "^2.4.3",
+    "exceljs": "^4.4.0",
+    "express": "^4.19.2",
+    "jsonwebtoken": "^9.0.2",
+    "multer": "^2.0.2",
+    "jszip": "^3.10.1"
+  },
+  "license": "UNLICENSED"
+}
