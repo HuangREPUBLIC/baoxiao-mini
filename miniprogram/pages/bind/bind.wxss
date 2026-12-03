@@ -1,0 +1,4 @@
+.head { padding: 40rpx 12rpx 32rpx; }
+.title { font-size: 48rpx; font-weight: 700; }
+.sub { font-size: 26rpx; color: var(--ink-2); margin-top: 16rpx; line-height: 1.6; }
+.tip { font-size: 24rpx; margin: 28rpx 12rpx; line-height: 1.6; }

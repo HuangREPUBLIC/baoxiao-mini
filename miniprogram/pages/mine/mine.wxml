@@ -1,0 +1,21 @@
+<view class="wrap" wx:if="{{me}}">
+  <view class="card">
+    <view class="row">
+      <view class="avatar">{{initial}}</view>
+      <view class="row-main"><view class="row-title">{{me.user.name}}</view><view class="row-sub">{{me.user.roleLabel}} · {{me.user.phone}}</view></view>
+    </view>
+    <view class="row" wx:if="{{me.company.name}}"><view class="row-main muted">公司</view><view>{{me.company.name}}</view></view>
+    <view class="row"><view class="row-main muted">审批人</view><view>{{me.approvers.length ? '' : '管理员'}}<text wx:for="{{me.approvers}}" wx:key="id">{{index ? ' 或 ' : ''}}{{item.name}}</text></view></view>
+  </view>
+  <view class="note info" wx:if="{{me.user.role !== 'employee'}}">员工管理、设置审批人、导出明细，请在电脑上打开网页版操作</view>
+
+  <view class="group-title"><text>通知</text><text>{{list.length ? list.length + ' 条' : ''}}</text></view>
+  <view class="card" wx:if="{{list.length}}">
+    <view class="row" wx:for="{{list}}" wx:key="id" data-id="{{item.claimId}}" bindtap="open">
+      <view class="dot {{item.read ? '' : 'on'}}"></view>
+      <view class="row-main"><view class="n-text">{{item.text}}</view><view class="row-sub">{{item.timeText}}</view></view>
+      <text class="chev" wx:if="{{item.claimId}}">›</text>
+    </view>
+  </view>
+  <view class="empty" wx:elif="{{loaded}}">还没有通知</view>
+</view>

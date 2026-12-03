@@ -95,6 +95,7 @@ a{color:var(--accent-2);text-decoration:none}
 
 /* ---------- 页面容器 ---------- */
 .page{max-width:880px;margin:0 auto;padding:14px 14px calc(92px + var(--safe-b))}
+body.hide-tabbar .tabbar{display:none}
 body.hide-tabbar .page{padding-bottom:calc(96px + var(--safe-b))}
 .group{margin-bottom:22px}
 .group-title{font-size:var(--fs-sub);color:var(--ink-2);padding:0 16px 7px;display:flex;align-items:center;min-height:26px;gap:8px}
@@ -465,7 +466,6 @@ table.tbl{border-collapse:collapse;width:100%;font-size:var(--fs-sm);font-varian
 .lg-field > span{display:block;font-size:var(--fs-cap);color:var(--ink-2);margin-bottom:3px}
 .lg-field input{width:100%;border:0;outline:none;background:transparent;color:var(--ink);font-size:var(--fs-lg);padding:3px 0;min-height:30px}
 .login-btn{height:50px;font-size:var(--fs-lg);box-shadow:0 8px 20px rgba(30,79,194,.28)}
-.install-cta{margin-top:12px}
 
 /* ---------- 弹窗 ---------- */
 .mask{position:fixed;inset:0;background:rgba(0,0,0,.42);display:none;align-items:center;justify-content:center;z-index:60;padding:20px}
@@ -583,16 +583,17 @@ html.lb-open,html.lb-open body{overflow:hidden}
   .nav-mid{align-items:flex-start}
 
   .tabbar,.nav-bell{display:none}
-  .navbar-in{max-width:1040px;padding:0 28px;height:60px}
+  body{--col:1040px}
+  body[data-v=home],body[data-v=notifs],body[data-v=mine]{--col:860px}
+  body[data-v=form],body[data-v=claim]{--col:736px}
+  .navbar-in{max-width:var(--col);padding:0 28px;height:60px}
   .nav-slot{width:auto}
   .nav-slot:empty{display:none}
   .nav-title{text-align:left;font-size:var(--fs-xl);font-weight:700}
-  .page{max-width:1040px;padding:22px 28px 48px}
+  .page{max-width:var(--col);padding:22px 28px 48px}
   body.hide-tabbar .page{padding-bottom:110px}
-  .page-home,.page-notifs,.page-mine{max-width:860px}
-  .form-wrap,.detail{max-width:680px}
-  .submit-bar{left:var(--side-w)}
-  .submit-bar-in{max-width:680px}
+  .submit-bar{left:var(--side-w);padding-left:0;padding-right:0}
+  .submit-bar-in{max-width:var(--col);padding:0 28px}
   .ap-list{grid-template-columns:repeat(2,minmax(0,1fr))}
   .msg{bottom:36px;margin-left:calc(var(--side-w) / 2)}
   .only-desk{display:block}

@@ -1,0 +1,9 @@
+.amount-box { display: flex; align-items: baseline; gap: 8rpx; margin: 8rpx 0 24rpx; }
+.cur { font-size: 44rpx; font-weight: 600; }
+.amount { font-size: 64rpx; font-weight: 700; height: 90rpx; flex: 1; }
+.cats { display: flex; gap: 16rpx; }
+.cat { padding: 14rpx 36rpx; border-radius: 99rpx; background: var(--bg); font-size: 28rpx; }
+.cat.on { background: var(--accent); color: #fff; font-weight: 600; }
+.note-field { margin-top: 24rpx; padding: 20rpx 24rpx; background: var(--accent-soft); border-radius: 16rpx; }
+.textarea { width: 100%; min-height: 60rpx; font-size: 30rpx; }
+.uploading.err { color: var(--bad); }

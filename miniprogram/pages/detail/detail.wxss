@@ -1,0 +1,2 @@
+.head { text-align: center; }
+.head .amount { font-size: 64rpx; font-weight: 700; }

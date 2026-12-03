@@ -75,9 +75,8 @@ router.post("/staff", A.authRequired, adminRequired, (req, res) => {
 router.put("/staff/:id", A.authRequired, adminRequired, (req, res) => {
   const t = target(req);
   const f = parseBody(req, t);
-  const password = String((req.body || {}).password || "");
-  if (password && password.length < 6) throw bad("密码至少 6 位");
-  const u = users.update(t.id, Object.assign(f, { password_hash: password ? A.hashPassword(password) : null }));
+  // 管理员不能改员工密码（隐私）：密码只能本人在「我的」里改
+  const u = users.update(t.id, f);
   res.json({ user: staffPublic(u) });
 });
 

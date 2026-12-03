@@ -1,0 +1,45 @@
+<view class="wrap" wx:if="{{ready && me}}">
+  <view class="brand" wx:if="{{company.logoUrl}}">
+    <image class="logo" src="{{base + company.logoUrl}}" mode="aspectFit" />
+  </view>
+
+  <view class="hero">
+    <view class="hero-label">本月报销</view>
+    <view class="hero-amount money">{{monthTotal}}</view>
+    <view class="hero-sub">其中待审批 {{pendingTotal}}</view>
+    <button class="hero-btn" bindtap="newClaim">＋ 记一笔</button>
+  </view>
+
+  <view class="card">
+    <view class="row" wx:if="{{me.canView}}" bindtap="goApprove">
+      <view class="row-main"><view class="row-title">审批</view>
+        <view class="row-sub">{{me.canAct ? '通过或驳回大家的报销' : '只能查看'}}</view></view>
+      <view class="badge" wx:if="{{me.counts.toApprove}}">{{me.counts.toApprove}}</view>
+      <text class="chev">›</text>
+    </view>
+    <view class="row" bindtap="goMine">
+      <view class="row-main"><view class="row-title">我的 / 通知</view><view class="row-sub">{{me.user.name}} · {{me.user.roleLabel}}</view></view>
+      <view class="badge" wx:if="{{me.counts.unread}}">{{me.counts.unread}}</view>
+      <text class="chev">›</text>
+    </view>
+  </view>
+
+  <view class="group-title"><text>我的报销</text><text>{{list.length}} 笔</text></view>
+  <view class="card" wx:if="{{list.length}}">
+    <view class="row" wx:for="{{list}}" wx:key="id" data-id="{{item.id}}" bindtap="open">
+      <view class="row-main">
+        <view class="row-title">{{item.categoryText}}</view>
+        <view class="row-sub">{{item.dateText}}{{item.reason ? ' · ' + item.reason : ''}}</view>
+      </view>
+      <view class="row-right">
+        <view class="money">{{item.moneyText}}</view>
+        <view class="tag {{item.statusCls}}">{{item.statusText}}</view>
+      </view>
+    </view>
+  </view>
+  <view class="empty" wx:else>还没有报销记录，点上面「记一笔」</view>
+</view>
+<view class="empty" wx:if="{{ready && !me && failed}}">
+  <view>加载失败，请检查网络</view>
+  <button class="btn ghost retry" bindtap="retry">重试</button>
+</view>

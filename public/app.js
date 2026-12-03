@@ -807,7 +807,7 @@ function render() {
   if (!me()) { document.body.classList.remove("hide-tabbar"); app.innerHTML = vLogin(); return; }
   if (route.v === "form" && $("f-amount")) A.syncForm();     // 重绘前先把表单里正在填的内容收回 state
   const sub = TOP_VIEWS.indexOf(route.v) < 0;
-  document.body.classList.toggle("hide-tabbar", sub);
+  document.body.dataset.v = route.v;       // 电脑上按页面定内容宽度，顶栏、内容、底部按钮用同一列
   const views = { home: vHome, approve: vApprove, stats: vStats, mine: vMine, form: vForm, claim: vClaim, notifs: vNotifs, staffList: vStaffList };
   const rightSlot = route.v === "staffList"
     ? `<button class="icon-btn" onclick="A.addStaff()" aria-label="新增员工">${icon("plus")}</button>`
@@ -819,7 +819,9 @@ function render() {
       <div class="nav-slot right">${rightSlot}</div>
     </div></header>
     <main class="page page-${route.v}">${(views[route.v] || vHome)()}</main>
-    ${sub ? "" : tabbarHtml()}`;
+    ${tabbarHtml()}`;
+  // 手机上子页面也留着底部标签栏；只有页面自己有底部按钮（提交、通过/驳回）时才收起
+  document.body.classList.toggle("hide-tabbar", !!app.querySelector(".submit-bar"));
   afterRender();
 }
 function bellHtml() {
@@ -867,8 +869,6 @@ function afterRender() {
 
 /* ================= 登录 / 欢迎 ================= */
 function vLogin() {
-  const installBtn = (isStandalone() || !isMobileDevice()) ? ""
-    : `<button class="btn ghost block install-cta" onclick="A.install()">${icon("install")}安装到手机（像 App 一样用）</button>`;
   return `<div class="login-page"><div class="login-inner">
     <div class="login-brand"><div class="login-logo">${appLogo()}</div>
       ${state.company.name ? `<p class="login-company">${esc(state.company.name)}</p>` : ""}<h1 class="login-title">${esc(APP_NAME)}</h1></div>
@@ -880,7 +880,6 @@ function vLogin() {
           onkeydown="if(event.key==='Enter')A.login()"></label>
     </div>
     <button class="btn block login-btn" id="lg-btn" onclick="A.login()">登 录</button>
-    ${installBtn}
   </div></div>`;
 }
 function vWelcome() {
@@ -1172,7 +1171,7 @@ function vMine() {
       <div><div class="pf-name">${esc(m.name)}</div><div class="pf-sub">${esc(m.roleLabel || "")}${m.roleLabel ? " · " : ""}${esc(m.phone)}</div></div></section>
     <section class="group"><div class="card">
       ${row("bell", "#2F6FEB", "通知", "", `${unread ? `<span class="badge">${cap99(unread)}</span>` : ""}<span class="chev">${icon("chev")}</span>`, "go('notifs')")}
-      ${isStandalone() ? "" : row("install", "#34C759", isMobileDevice() ? "安装到手机" : "安装到电脑", "像 App 一样从桌面打开", `<span class="chev">${icon("chev")}</span>`, "A.install()")}
+      ${isStandalone() || isMobileDevice() ? "" : row("install", "#34C759", "安装到电脑", "像 App 一样从桌面打开", `<span class="chev">${icon("chev")}</span>`, "A.install()")}
     </div></section>
     ${m.isAdmin ? `<section class="group"><div class="group-title">管理</div><div class="card">
       ${row("approve", "#2F6FEB", "审批人",
@@ -1526,13 +1525,11 @@ const A = {
         <div class="card">
           <label class="field"><span>姓名</span><input class="in" id="st-name" maxlength="40" autocomplete="off" value="${esc(u ? u.name : "")}"></label>
           <label class="field"><span>手机号</span><input class="in" id="st-phone" type="tel" inputmode="numeric" maxlength="11" autocomplete="off" value="${esc(u ? u.phone : "")}"></label>
-          ${u ? `<label class="field"><span>网页登录新密码</span><input class="in" id="st-pw" type="password" maxlength="64" autocomplete="new-password" placeholder="不改就留空"></label>` : ""}
           <label class="field"><span>角色</span><select class="in" id="st-role">${roles.map(r => `<option value="${r[0]}"${u && u.role === r[0] ? " selected" : ""}>${r[1]}</option>`).join("")}</select></label>
         </div>`,
       onOk: async () => {
         const val = k => { const el = $(k); return el ? el.value.trim() : ""; };
         const body = { name: val("st-name"), phone: val("st-phone"), role: val("st-role") };
-        if (u && val("st-pw")) body.password = val("st-pw");
         const r = await api(u ? "PUT" : "POST", u ? "/staff/" + u.id : "/staff", body);
         state.staffList = await api("GET", "/staff");
         if (route.v === "staffList") render();

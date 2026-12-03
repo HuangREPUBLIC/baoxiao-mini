@@ -1,0 +1,42 @@
+<view class="wrap">
+  <view class="card pad">
+    <view class="field-label">金额（元）</view>
+    <view class="amount-box"><text class="cur">¥</text>
+      <input class="amount" type="digit" placeholder="0.00" value="{{amount}}" bindinput="onAmount" /></view>
+    <view class="cats">
+      <view wx:for="{{categories}}" wx:key="*this" class="cat {{category === item ? 'on' : ''}}" data-k="{{item}}" bindtap="pickCat">{{item}}</view>
+    </view>
+    <view class="note-field" wx:if="{{category === '其他'}}">
+      <view class="field-label">具体是什么费用（必填）</view>
+      <input class="input" maxlength="30" placeholder="例如：打印资料、停车费" value="{{categoryNote}}" bindinput="onNote" />
+    </view>
+  </view>
+
+  <view class="card">
+    <picker mode="date" end="{{today}}" value="{{spentOn}}" bindchange="onDate">
+      <view class="field"><view class="field-label">发生日期</view><view class="input">{{spentOn}}</view></view>
+    </picker>
+    <view class="field">
+      <view class="field-label">事由 / 描述</view>
+      <textarea class="textarea" maxlength="500" auto-height placeholder="例如：去客户公司送资料" value="{{reason}}" bindinput="onReason" />
+    </view>
+  </view>
+
+  <view class="group-title"><text>发票（PDF 优先，也可以拍照）</text><text>{{files.length}} 个</text></view>
+  <view class="card pad">
+    <view class="files">
+      <view class="file" wx:for="{{files}}" wx:key="key" data-key="{{item.key}}" bindtap="tapFile">
+        <block wx:if="{{item.isPdf}}"><text class="pdf">PDF</text><text class="fname">{{item.name}}</text></block>
+        <image wx:else src="{{item.src}}" mode="aspectFill" />
+        <view class="uploading" wx:if="{{item.status === 'up'}}">上传中…</view>
+        <view class="uploading err" wx:if="{{item.status === 'err'}}">失败，点我重传</view>
+        <view class="x" data-key="{{item.key}}" catchtap="removeFile">✕</view>
+      </view>
+      <view class="file add" wx:if="{{!busy}}" bindtap="addFile"><text class="plus">＋</text><text>添加发票</text></view>
+    </view>
+  </view>
+
+  <view class="bottom-bar">
+    <button class="btn" bindtap="submit" disabled="{{busy}}">{{busy ? '提交中…' : (id ? '保存并重新提交' : '提交报销')}}</button>
+  </view>
+</view>

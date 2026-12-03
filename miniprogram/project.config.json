@@ -1,0 +1,15 @@
+{
+  "description": "费用报销小程序。appid 换成你们自己的小程序 AppID；没有的话在开发者工具里选「测试号」",
+  "appid": "touristappid",
+  "projectname": "baoxiao-mini",
+  "compileType": "miniprogram",
+  "libVersion": "3.4.0",
+  "setting": {
+    "urlCheck": false,
+    "es6": true,
+    "enhance": true,
+    "postcss": true,
+    "minified": true
+  },
+  "condition": {}
+}

@@ -1,0 +1,29 @@
+<view class="wrap">
+  <view class="seg">
+    <view class="seg-item {{tab === 'pending' ? 'on' : ''}}" data-tab="pending" bindtap="switchTab">待审批</view>
+    <view class="seg-item {{tab === 'done' ? 'on' : ''}}" data-tab="done" bindtap="switchTab">已处理</view>
+  </view>
+
+  <view class="note info" wx:if="{{canAct && tab === 'pending'}}" bindtap="remind">点这里允许微信提醒：有新报销时通知你</view>
+  <view class="note info" wx:if="{{!canAct}}">你现在只能查看，通过或驳回要由审批人来操作</view>
+
+  <view class="card ap" wx:for="{{list}}" wx:key="id">
+    <view class="row" data-id="{{item.id}}" bindtap="open">
+      <view class="row-main">
+        <view class="row-title">{{item.userName}} · {{item.categoryText}}</view>
+        <view class="row-sub">{{item.dateText}}{{item.reason ? ' · ' + item.reason : ''}} · {{item.files.length}} 个发票</view>
+      </view>
+      <view class="row-right">
+        <view class="money">{{item.moneyText}}</view>
+        <view class="tag {{item.statusCls}}" wx:if="{{tab === 'done'}}">{{item.statusText}}</view>
+      </view>
+    </view>
+    <view class="ap-acts" wx:if="{{tab === 'pending' && item.can.decide}}">
+      <button class="btn danger" data-i="{{index}}" bindtap="reject" disabled="{{busyId === item.id}}">驳回</button>
+      <button class="btn" data-i="{{index}}" bindtap="approve" disabled="{{busyId === item.id}}">通过</button>
+    </view>
+    <view class="ap-tip" wx:elif="{{tab === 'pending' && canAct}}">自己的报销，由另一位审批人审批</view>
+  </view>
+
+  <view class="empty" wx:if="{{loaded && !list.length}}">{{tab === 'pending' ? '没有待审批的报销' : '还没有处理过的报销'}}</view>
+</view>

@@ -2,7 +2,6 @@
 #
 # 在【服务器上】跑的部署脚本：备份报销库 → 更新代码 → 装依赖 → 重启 → 健康检查。
 # 任何一步失败就停下；服务起不来会自动把代码回滚到部署前的 commit。
-# 做法跟计件跟踪 scripts/deploy.sh 一致。
 #
 #   用法（在服务器上，仓库目录里执行）：
 #     ./scripts/deploy.sh                      # 从 origin 拉（需要能连上 GitHub）
@@ -10,13 +9,13 @@
 #
 #   服务器在国内连 github.com 常超时，可以在本机打 bundle 传上去：
 #     git bundle create /tmp/baoxiao.bundle <服务器当前commit>..main
-#     scp /tmp/baoxiao.bundle daka-prod:/tmp/
+#     scp /tmp/baoxiao.bundle 你的服务器:/tmp/
 #
 set -euo pipefail
 
 BUNDLE="${1:-}"
 SERVICE="baoxiao"
-BACKUP_DIR="/root/backups"
+BACKUP_DIR="${BACKUP_DIR:-/var/backups/baoxiao}"
 
 cd "$(dirname "$0")/.."
 PORT="$(grep -E '^PORT=' .env 2>/dev/null | cut -d= -f2 | tr -d '\r' || true)"

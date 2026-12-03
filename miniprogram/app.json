@@ -1,0 +1,21 @@
+{
+  "pages": [
+    "pages/index/index",
+    "pages/bind/bind",
+    "pages/form/form",
+    "pages/detail/detail",
+    "pages/approve/approve",
+    "pages/mine/mine"
+  ],
+  "window": {
+    "navigationBarBackgroundColor": "#2F6FEB",
+    "navigationBarTextStyle": "white",
+    "navigationBarTitleText": "费用报销",
+    "backgroundColor": "#F2F2F7",
+    "backgroundTextStyle": "dark",
+    "enablePullDownRefresh": false
+  },
+  "style": "v2",
+  "sitemapLocation": "sitemap.json",
+  "lazyCodeLoading": "requiredComponents"
+}

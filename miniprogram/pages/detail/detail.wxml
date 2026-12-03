@@ -1,0 +1,36 @@
+<view class="wrap" wx:if="{{c}}">
+  <view class="card pad head">
+    <view class="amount money">{{c.moneyText}}</view>
+    <view class="tag {{c.statusCls}}">{{c.statusText}}</view>
+    <view class="note bad" wx:if="{{c.status === 'rejected'}}">被驳回{{c.approverName ? '（' + c.approverName + '）' : ''}}{{c.rejectReason ? '：' + c.rejectReason : ''}}</view>
+    <view class="note ok" wx:if="{{c.status === 'approved' || c.status === 'settled'}}">{{c.approverName ? c.approverName + ' 已通过' : '已通过'}}{{c.decidedText ? ' · ' + c.decidedText : ''}}</view>
+  </view>
+
+  <view class="card">
+    <view class="row"><view class="row-main muted">报销人</view><view>{{c.userName}}</view></view>
+    <view class="row"><view class="row-main muted">类别</view><view>{{c.categoryText}}</view></view>
+    <view class="row"><view class="row-main muted">发生日期</view><view>{{c.dateText}}</view></view>
+    <view class="row"><view class="row-main muted">提交时间</view><view>{{c.timeText}}</view></view>
+    <view class="field" wx:if="{{c.reason}}"><view class="field-label">事由</view><view>{{c.reason}}</view></view>
+  </view>
+
+  <view class="group-title"><text>发票</text><text>{{c.files.length}} 个</text></view>
+  <view class="card pad">
+    <view class="files" wx:if="{{c.files.length}}">
+      <view class="file" wx:for="{{c.files}}" wx:key="id" data-i="{{index}}" bindtap="openFile">
+        <block wx:if="{{item.isPdf}}"><text class="pdf">PDF</text><text class="fname">{{item.name}}</text></block>
+        <image wx:else src="{{item.src}}" mode="aspectFill" />
+      </view>
+    </view>
+    <view class="muted" wx:else>没有上传发票</view>
+  </view>
+
+  <view class="bottom-bar" wx:if="{{c.can.decide && c.status === 'pending'}}">
+    <button class="btn danger" bindtap="reject" disabled="{{busy}}">驳回</button>
+    <button class="btn" bindtap="approve" disabled="{{busy}}">通过</button>
+  </view>
+  <view class="bottom-bar" wx:elif="{{c.can.edit || c.can.delete}}">
+    <button class="btn danger" wx:if="{{c.can.delete}}" bindtap="del">删除</button>
+    <button class="btn" wx:if="{{c.can.edit}}" bindtap="edit">修改</button>
+  </view>
+</view>
