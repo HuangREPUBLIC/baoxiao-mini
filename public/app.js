@@ -363,15 +363,23 @@ function pendingTile(it) {
       : `<span class="ph-bar" aria-label="上传中"><i style="width:${Math.round((it.pct || 0) * 100)}%"></i></span>`}
     <button type="button" class="ph-x" aria-label="取消这个文件" onclick="A.cancelPhoto(${it.id})">✕</button></div>`;
 }
-// 入口：「选择 PDF」（主）+ 手机上「拍照」「图片」。拍照单独一个入口：部分手机（华为）在 multiple 时会隐藏拍照
+// 电脑：一整块「拖到这里，或点击选择文件」的区域（整块都能点，也能把文件拖进来）。
+// 手机：「选择 PDF」+「拍照」+「图片」三个格子（拍照单独一个入口：部分手机在 multiple 时会隐藏拍照）
+const FILE_ACCEPT = "application/pdf,.pdf,image/jpeg,image/png,image/webp";
 function pickerInner() {
   const f = state.form;
+  const full = f.files.length + photoPending.length >= MAX_FILES;
+  const tiles = photoThumbs(f.files, true) + photoPending.map(pendingTile).join("");
+  if (!isMobileDevice()) {
+    return tiles + (full ? "" : `<label class="drop-box"><input type="file" accept="${FILE_ACCEPT}" multiple hidden onchange="A.addDraftPhotos(this)">
+      <span class="drop-ic">${icon("download")}</span>
+      <span class="drop-t">把发票拖到这里，或 <b>点击选择文件</b></span>
+      <span class="drop-s">支持 PDF、JPG、PNG，可以一次选多个</span></label>`);
+  }
   const add = (accept, attrs, ic, label) => `<label class="ph-add"><input type="file" accept="${accept}"${attrs} hidden onchange="A.addDraftPhotos(this)">
       <span class="ph-ic">${icon(ic)}</span><span>${label}</span></label>`;
-  return photoThumbs(f.files, true) + photoPending.map(pendingTile).join("") +
-    (f.files.length + photoPending.length >= MAX_FILES ? "" : add("application/pdf,.pdf", " multiple", "file", "选择 PDF")
-      + (isMobileDevice() ? add("image/*", ' capture="environment"', "camera", "拍照") : "")
-      + add("image/*", " multiple", "image", "图片"));
+  return tiles + (full ? "" : add("application/pdf,.pdf", " multiple", "file", "选择 PDF")
+    + add("image/*", ' capture="environment"', "camera", "拍照") + add("image/*", " multiple", "image", "图片"));
 }
 
 /* ================= 大图查看器 =================
@@ -966,7 +974,6 @@ function vForm() {
     <section class="group"><div class="group-title">发票<span class="right" id="f-count">${n ? n + " 个文件" : "PDF 优先"}</span></div>
       <div class="card card-pad drop-zone" data-drop>
         <div class="photos-grid" id="f-photos">${pickerInner()}</div>
-        ${isMobileDevice() ? "" : `<div class="drop-hint">可以把 PDF 发票直接拖到这里，也收 JPG / PNG 照片</div>`}
       </div></section>
     <div class="submit-bar"><div class="submit-bar-in">
       <button class="btn" id="f-submit" onclick="A.submitForm()">${submitLabel()}</button>

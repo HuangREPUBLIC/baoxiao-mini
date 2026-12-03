@@ -612,7 +612,15 @@ html.lb-open,html.lb-open body{overflow:hidden}
 /* ---------- PDF 发票、「其他」说明、员工绑定码、公司 logo ---------- */
 .ph-fname{max-width:92%;font-size:10px;line-height:1.25;color:var(--ink-2);overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 .photos-grid.sm .ph-fname,.photos-grid.xs .ph-fname{display:none}
-.drop-hint{margin-top:10px;font-size:var(--fs-cap);color:var(--ink-2);text-align:center}
+.drop-box{flex:1 1 100%;width:100%;box-sizing:border-box;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:6px;min-height:150px;
+  padding:22px 16px;border:1.5px dashed var(--line-2);border-radius:var(--radius);background:var(--bg);color:var(--ink-2);
+  cursor:pointer;text-align:center;transition:border-color 140ms ease, background-color 140ms ease}
+.drop-box:hover,.drop-zone.drop .drop-box{border-color:var(--accent-2);background:var(--accent-soft)}
+.drop-ic{display:flex;color:var(--accent-2)}
+.drop-ic svg{width:30px;height:30px;transform:rotate(180deg)}
+.drop-t{font-size:var(--fs-md);color:var(--ink)}
+.drop-t b{color:var(--accent-2);font-weight:600}
+.drop-s{font-size:var(--fs-cap)}
 .cat-note{margin-top:12px;padding:0}
 .staff-tip{margin:0 0 12px}
 .role-pill{margin-left:6px;font-size:var(--fs-micro);font-weight:600;color:var(--accent-2);background:var(--accent-soft);
