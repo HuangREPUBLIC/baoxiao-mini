@@ -2,29 +2,24 @@
 /**
  * 费用报销 — 手机网页 / 电脑网页 / 装到主屏的 PWA 共用这一套前端。
  *
- * 写法跟「跟单系统」「计件跟踪」保持一致：无构建步骤的原生 JS，全局 state 存数据，
- * go(view,id) 切页，A.* 是所有 onclick 的命名空间，v 开头的函数返回一段 HTML 字符串。
- * 权限以服务端为准，这里只负责隐藏没权限的入口。
- * 登录：手机号 + 密码，账号是本系统自己的（管理员/审批人在「我的 → 新增员工」里加）；token 存 localStorage，不过期。
+ * 员工平时用微信小程序（miniprogram/ 目录）；这套网页主要给电脑用：管理员管员工、任命审批人、改公司名称和 logo，
+ * 审批人审批、月底统计、导出。员工在电脑上也能登录记一笔（PDF 发票直接拖进来）。
+ *
+ * 无构建步骤的原生 JS，全局 state 存数据，go(view,id) 切页，A.* 是所有 onclick 的命名空间，
+ * v 开头的函数返回一段 HTML 字符串。权限以服务端为准，这里只负责隐藏没权限的入口。
+ * 登录：手机号 + 密码（管理员加人时初始密码 123456）；token 存 localStorage，不过期。
  * 为了照顾老手机内核，不用可选链 ?. 和 ?? 这类新语法。
- * 多公司（惠锦制衣 + 宝坻分部）的切换、选公司页、公司标签在 company.js（先于本文件加载），每个请求都带当前公司。
  */
 
 /* ================= 常量 ================= */
 const TOKEN_KEY = "bx_token";
-const PUSH_TIP_KEY = "bx_push_tip_off";
-// 登录前还不知道人属于哪个公司，登录页只写集团名；登录后显示当前公司（state.company）
-const COMPANY_NAME = "天津锦利";
 const APP_NAME = "费用报销";
 
-// 类别和它的固定颜色：列表图标、统计彩条、图例都用这一个颜色，前后对得上
+// 类别和它的固定颜色：列表图标、统计彩条、图例都用这一个颜色，前后对得上（服务端只认这三个）。
+// 选「其他」时必须写明是什么费用（categoryNote）
 const CATEGORIES = [
-  { k: "车费", c: "#2563EB", ic: "car" },
-  { k: "快递费", c: "#E8740F", ic: "box" },
-  { k: "机器配件", c: "#0F9488", ic: "gear" },
-  { k: "电费", c: "#C99A06", ic: "bolt" },
+  { k: "车费", c: "#3A67CE", ic: "car" },
   { k: "餐费", c: "#DB3F74", ic: "bowl" },
-  { k: "办公用品", c: "#7657D1", ic: "pen" },
   { k: "其他", c: "#64748B", ic: "dots" }
 ];
 const STATUS = { pending: ["待审批", "warn"], approved: ["已通过", "ok"], rejected: ["已驳回", "off"], settled: ["已报销", "done"] };
@@ -35,21 +30,21 @@ const lsSet = (k, v) => { try { if (v === null) localStorage.removeItem(k); else
 /* ================= 状态 ================= */
 let state = {
   token: lsGet(TOKEN_KEY),
-  // canView：看得到审批/统计（审批人 + 管理员 + 主管）；canAct：能真的审批、确认已报销（只有审批人）
-  me: null, counts: { toApprove: 0, unread: 0 }, canView: false, canAct: false, approver: null,
-  // 当前公司、他所属的全部公司（各带待批/未读数）；needPick：新登录且属于多个公司，先选公司
-  company: null, companies: null, needPick: false,
+  // canView：看得到审批/统计（审批人 + 管理员）；canAct：能真的审批、确认已报销（只有审批人）
+  me: null, counts: { toApprove: 0, unread: 0 }, canView: false, canAct: false, approvers: [],
+  // 公司名称和 logo：管理员在「我的 → 公司名称和 logo」里设，没设就都是空的（登录前也要显示，单独拉）
+  company: { name: "", logoUrl: "" },
   mine: null, mineFilter: "all",
   approvals: { tab: "pending", list: null },
   stats: { month: "", data: null, open: {} }, settlements: null,
   claim: null,
   form: null, approvers: null, lastApproverId: "", approversAt: 0,
-  notifs: null, pushOn: false,
+  notifs: null,
   lastExport: null, staffList: null
 };
 const TOP_VIEWS = ["home", "approve", "stats", "mine"];
-// 当前公司审批人的名字（管理员还没任命时由管理员自己审批）
-const approverName = () => (state.approver ? state.approver.name : "管理员");
+// 审批人的名字（最多两个，任意一个批了就算；还没任命时由管理员审批）
+const approverName = () => (state.approvers.length ? state.approvers.map(a => a.name).join(" 或 ") : "管理员");
 let route = { v: "home", id: null };
 let backStack = [];           // 子页面（记一笔/详情/通知）的返回栈
 let showWelcome = false;
@@ -64,7 +59,6 @@ const isStandalone = () => (window.matchMedia && window.matchMedia("(display-mod
   || window.navigator.standalone === true;
 const isIOS = () => /iPhone|iPad|iPod/i.test(navigator.userAgent || "")
   || (navigator.platform === "MacIntel" && navigator.maxTouchPoints > 1);
-const pushSupported = () => "serviceWorker" in navigator && "PushManager" in window && "Notification" in window;
 
 /* ================= 工具 ================= */
 const $ = id => document.getElementById(id);
@@ -119,6 +113,8 @@ function moneyHtml(cents, cls) {
 }
 const sumOf = list => list.reduce((s, c) => s + c.amount, 0);
 const catOf = k => CATEGORIES.find(x => x.k === k) || { k, c: "#64748B", ic: "dots" };
+// 「其他（打印资料）」：其他类别把说明带上
+const catText = c => c.categoryText || c.category;
 function catStyle(k) {
   const hex = catOf(k).c, n = parseInt(hex.slice(1), 16);
   return `--c:${hex};--cs:rgba(${n >> 16},${(n >> 8) & 255},${n & 255},.13)`;
@@ -161,17 +157,19 @@ const ICONS = {
 };
 const icon = k => `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7"
   stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">${ICONS[k] || ""}</svg>`;
-const APP_LOGO = `<svg viewBox="0 0 512 512" fill="none" xmlns="http://www.w3.org/2000/svg" aria-hidden="true">
+const APP_ICON = `<svg viewBox="0 0 512 512" fill="none" xmlns="http://www.w3.org/2000/svg" aria-hidden="true">
   <defs><linearGradient id="bx-lg" x1="60" y1="30" x2="440" y2="490" gradientUnits="userSpaceOnUse">
-    <stop stop-color="#1FAA6E"/><stop offset=".55" stop-color="#157A4C"/><stop offset="1" stop-color="#0A4A30"/></linearGradient></defs>
+    <stop stop-color="#4AA5FF"/><stop offset=".55" stop-color="#3A67CE"/><stop offset="1" stop-color="#1E4FC2"/></linearGradient></defs>
   <rect width="512" height="512" rx="116" fill="url(#bx-lg)"/>
   <path d="M170 92H342A24 24 0 0 1 366 116V420L329.3 396 292.7 420 256 396 219.3 420 182.7 396 146 420V116A24 24 0 0 1 170 92Z" fill="#fff"/>
-  <path d="M206 164 256 226 306 164M256 226V346M210 254H302M210 298H302" stroke="#157A4C" stroke-width="26" stroke-linecap="round" stroke-linejoin="round"/>
+  <path d="M206 164 256 226 306 164M256 226V346M210 254H302M210 298H302" stroke="#3A67CE" stroke-width="26" stroke-linecap="round" stroke-linejoin="round"/>
 </svg>`;
+// 管理员上传了公司 logo 就用它，没有就用系统图标
+const appLogo = () => state.company.logoUrl ? `<img src="${esc(state.company.logoUrl)}" alt="">` : APP_ICON;
 
 /* ================= API ================= */
 async function api(method, path, body) {
-  const headers = companyHeader();
+  const headers = {};
   if (state.token) headers.Authorization = "Bearer " + state.token;
   const opts = { method, headers };
   if (body !== undefined) { headers["Content-Type"] = "application/json"; opts.body = JSON.stringify(body); }
@@ -183,13 +181,15 @@ async function api(method, path, body) {
   if (!r.ok) throw Object.assign(j || { error: "请求失败" }, { status: r.status });
   return j;
 }
-/* ================= 发票：选择、压缩、上传队列、缩略图（跟跟单系统同一套） =================
- * 只收图片，入口就「拍照」「相册」两个。选完就逐张上传：先出本地预览和进度条，失败的格子可重试；
- * 压缩串行（低端机内存），上传并发 3 张，按选择顺序落位。图片压成长边 2000px 的 JPEG（顺带去掉 GPS 等 EXIF），
- * GIF 原样上传；提交报销时只带文件 id。以前传过的 PDF 照样能显示、能点开。 */
-const MAX_FILES = 60;                        // 同服务端：一张报销单最多挂多少张
+/* ================= 发票：选择、压缩、上传队列、缩略图 =================
+ * 以 PDF 电子发票为主，也收照片（JPG / PNG / WebP）。电脑上拖进来或点「选择 PDF」，手机上还有「拍照」「图片」。
+ * 选完就逐个上传：先出本地预览和进度条，失败的格子可重试；上传并发 3 个，按选择顺序落位。
+ * PDF 原样上传（最大 20MB）；图片压成长边 2000px 的 JPEG（顺带去掉 GPS 等 EXIF）。提交报销时只带文件 id。 */
+const MAX_FILES = 30;                        // 同服务端：一张报销单最多挂多少个
 const PHOTO_MAX_EDGE = 2000;
-const PHOTO_MAX_BYTES = 8 * 1024 * 1024;     // 同服务端单张上限
+const PHOTO_MAX_BYTES = 10 * 1024 * 1024;    // 同服务端单张图片上限
+const PDF_MAX_BYTES = 20 * 1024 * 1024;      // 同服务端 PDF 上限
+const isPdf = f => !!f && (/pdf/i.test(f.type || "") || /\.pdf$/i.test(f.name || ""));
 const isHeic = f => /hei[cf]/i.test(f.type || "") || /\.hei[cf]$/i.test(f.name || "");
 // 部分安卓选出的文件 type 为空，再看扩展名
 const looksLikeImage = f => !!f && (/^image\//.test(f.type || "") || /\.(jpe?g|png|gif|webp|hei[cf]|bmp)$/i.test(f.name || ""));
@@ -211,11 +211,11 @@ async function decodeImage(file) {
 }
 // 压缩成 JPEG：顺带去掉 GPS 等 EXIF；透明 PNG 铺白底；用完清空画布(iOS 画布内存有上限)。GIF 保留原图
 async function compressImage(file) {
-  if (!looksLikeImage(file)) throw { error: "只能上传图片", noRetry: true };
-  if (/gif$/i.test(file.type || "")) {
-    if (file.size > PHOTO_MAX_BYTES) throw { error: "GIF 动图不能超过 8MB", noRetry: true };
+  if (isPdf(file)) {
+    if (file.size > PDF_MAX_BYTES) throw { error: "PDF 不能超过 20MB", noRetry: true };
     return file;
   }
+  if (!looksLikeImage(file)) throw { error: "只能上传 PDF 或图片", noRetry: true };
   let src;
   try { src = await decodeImage(file); }
   catch (e) {
@@ -259,9 +259,9 @@ function xhrUpload(url, fd, opts) {
     xhr.send(fd);
   });
 }
-// 文件名保留原名（导出明细里放不进格子的图写名字），后缀跟压缩后的实际格式走
+// 文件名保留原名（导出明细里 PDF 写名字），后缀跟实际格式走（服务端还会按文件内容再改一次）
 function uploadName(blob, name) {
-  const ext = { "image/gif": "gif", "image/png": "png", "image/webp": "webp" }[blob.type] || "jpg";
+  const ext = isPdf(blob) ? "pdf" : ({ "image/png": "png", "image/webp": "webp" }[blob.type] || "jpg");
   return (String(name || "").replace(/\.[^.]*$/, "").slice(0, 80) || "发票") + "." + ext;
 }
 // 网络错误自动重试一次；返回服务端记下的 {id, name, type, size}
@@ -289,7 +289,7 @@ function repaintPicker() {
   const f = state.form; if (!f) return;
   const el = $("f-photos"); if (el) el.innerHTML = pickerInner();
   const n = f.files.length + photoPending.length;
-  const c = $("f-count"); if (c) c.textContent = n ? n + " 张" : "张数不限";
+  const c = $("f-count"); if (c) c.textContent = n ? n + " 个文件" : "PDF 优先";
 }
 function flushPending() {
   const f = state.form;
@@ -305,6 +305,7 @@ async function processPhoto(it) {
       it.blob = await job;
       if (it.removed || !it.blob) return;
       it.file = null;
+      it.pdf = isPdf(it.blob);
       it.preview = URL.createObjectURL(it.blob);
       repaintPicker();
     }
@@ -330,7 +331,7 @@ async function processPhoto(it) {
 }
 // 发票没传完或有失败时不许提交
 function photosBusyMsg() {
-  if (photoPending.some(it => it.status === "err")) return "有照片上传失败，请点「重试」或删掉后再提交";
+  if (photoPending.some(it => it.status === "err")) return "有文件上传失败，请点「重试」或删掉后再提交";
   if (photoPending.length) return "发票还在上传，请稍等几秒再提交";
   return "";
 }
@@ -339,15 +340,14 @@ function resetPhotoPending() {
   photoPending = [];
 }
 
-// 缩略图：图片点开大图，老单子里的 PDF 在新窗口打开；editable 时带删除叉。
-// HEIC（老单子里的）在非苹果浏览器里显示不出来，onerror 时退回成一个「HEIC」文件块
+// 缩略图：图片点开大图，PDF 在新窗口打开（浏览器自带 PDF 查看器）；editable 时带删除叉
 function photoThumbs(files, editable) {
   const gallery = files.filter(isImg).map(f => f.url);
   const gal = esc(JSON.stringify(gallery));
   return files.map((f, i) => {
     const x = editable ? `<button type="button" class="ph-x" aria-label="删除第 ${i + 1} 个文件" onclick="A.removeDraftPhoto(${i})">✕</button>` : "";
     if (!isImg(f)) {
-      return `<div class="ph-thumb"><a class="ph-doc" href="${esc(f.url)}" target="_blank" rel="noopener" aria-label="打开 ${esc(f.name)}">${icon("file")}<span>${esc(extOf(f))}</span></a>${x}</div>`;
+      return `<div class="ph-thumb"><a class="ph-doc" href="${esc(f.url)}" target="_blank" rel="noopener" title="${esc(f.name)}" aria-label="打开 ${esc(f.name)}">${icon("file")}<span>${esc(extOf(f))}</span><span class="ph-fname">${esc(f.name)}</span></a>${x}</div>`;
     }
     return `<div class="ph-thumb"><img src="${esc(f.url)}" alt="发票 ${i + 1}" loading="lazy" decoding="async"
       data-gallery="${gal}" data-i="${gallery.indexOf(f.url)}" onclick="A.lightboxFromEl(this)"
@@ -357,22 +357,24 @@ function photoThumbs(files, editable) {
 function pendingTile(it) {
   const err = it.status === "err";
   return `<div class="ph-thumb ph-pending${err ? " is-err" : ""}" id="pp-${it.id}">
-    ${it.preview ? `<img src="${it.preview}" alt="">` : `<span class="ph-skel"></span>`}
+    ${it.pdf ? `<span class="ph-doc">${icon("file")}<span>PDF</span><span class="ph-fname">${esc(it.name)}</span></span>` : it.preview ? `<img src="${it.preview}" alt="">` : `<span class="ph-skel"></span>`}
     ${err ? (it.noRetry ? `<span class="ph-errmsg" title="${esc(it.err)}">无法上传</span>`
           : `<button type="button" class="ph-retry" title="${esc(it.err)}" onclick="A.retryPhoto(${it.id})">${icon("retry")}<span>重试</span></button>`)
       : `<span class="ph-bar" aria-label="上传中"><i style="width:${Math.round((it.pct || 0) * 100)}%"></i></span>`}
-    <button type="button" class="ph-x" aria-label="取消这张照片" onclick="A.cancelPhoto(${it.id})">✕</button></div>`;
+    <button type="button" class="ph-x" aria-label="取消这个文件" onclick="A.cancelPhoto(${it.id})">✕</button></div>`;
 }
-// 拍照和相册分成两个入口：部分手机（华为）在 multiple 时会隐藏拍照
+// 入口：「选择 PDF」（主）+ 手机上「拍照」「图片」。拍照单独一个入口：部分手机（华为）在 multiple 时会隐藏拍照
 function pickerInner() {
   const f = state.form;
-  const add = (attrs, ic, label) => `<label class="ph-add"><input type="file" accept="image/*"${attrs} hidden onchange="A.addDraftPhotos(this)">
+  const add = (accept, attrs, ic, label) => `<label class="ph-add"><input type="file" accept="${accept}"${attrs} hidden onchange="A.addDraftPhotos(this)">
       <span class="ph-ic">${icon(ic)}</span><span>${label}</span></label>`;
   return photoThumbs(f.files, true) + photoPending.map(pendingTile).join("") +
-    (f.files.length + photoPending.length >= MAX_FILES ? "" : add(' capture="environment"', "camera", "拍照") + add(" multiple", "image", "相册"));
+    (f.files.length + photoPending.length >= MAX_FILES ? "" : add("application/pdf,.pdf", " multiple", "file", "选择 PDF")
+      + (isMobileDevice() ? add("image/*", ' capture="environment"', "camera", "拍照") : "")
+      + add("image/*", " multiple", "image", "图片"));
 }
 
-/* ================= 大图查看器（跟单系统同一套） =================
+/* ================= 大图查看器 =================
  * 手势参照微信/iOS 相册：滑动翻页、双指缩放、双击放大、下拉关闭、单击关闭；
  * 电脑上滚轮缩放、方向键翻页、Esc 关闭；安卓返回键先关查看器。动画用可打断的临界阻尼弹簧 */
 const LB = { el: null, s: 1, tx: 0, ty: 0, trackX: 0, dy: 0, fade: 1, v: {}, raf: 0, pushed: false, ignorePop: false };
@@ -780,8 +782,6 @@ async function loadView(v) {
     if (!state.form) state.form = newForm();
   } else if (v === "notifs") {
     state.notifs = (await api("GET", "/notifications")).list;
-  } else if (v === "mine") {
-    await refreshPushState();
   } else if (v === "staffList") {
     state.staffList = await api("GET", "/staff");
   }
@@ -794,10 +794,9 @@ function title() {
 }
 function render() {
   const app = $("app");
-  document.body.classList.toggle("authed", !!me() && !showWelcome && !state.needPick);
+  document.body.classList.toggle("authed", !!me() && !showWelcome);
   if (showWelcome) { app.innerHTML = vWelcome(); return; }
   if (!me()) { document.body.classList.remove("hide-tabbar"); app.innerHTML = vLogin(); return; }
-  if (state.needPick) { app.innerHTML = vPickCompany(); return; }
   if (route.v === "form" && $("f-amount")) A.syncForm();     // 重绘前先把表单里正在填的内容收回 state
   const sub = TOP_VIEWS.indexOf(route.v) < 0;
   document.body.classList.toggle("hide-tabbar", sub);
@@ -808,7 +807,7 @@ function render() {
   app.innerHTML = `${sidebarHtml()}
     <header class="navbar"><div class="navbar-in">
       <div class="nav-slot">${sub ? `<button class="nav-btn" onclick="goBack()" aria-label="返回">${icon("back")}<span>返回</span></button>` : ""}</div>
-      <div class="nav-mid"><h1 class="nav-title">${esc(title())}</h1>${companyChipHtml()}</div>
+      <div class="nav-mid"><h1 class="nav-title">${esc(title())}</h1></div>
       <div class="nav-slot right">${rightSlot}</div>
     </div></header>
     <main class="page page-${route.v}">${(views[route.v] || vHome)()}</main>
@@ -827,7 +826,7 @@ function tabbarHtml() {
   const html = tabs.map(t => {
     const v = t[0];
     const badge = v === "approve" && state.counts.toApprove ? `<span class="badge">${cap99(state.counts.toApprove)}</span>`
-      : v === "mine" && (state.counts.unread || otherCompanyAlert()) ? `<span class="dot"></span>` : "";
+      : v === "mine" && state.counts.unread ? `<span class="dot"></span>` : "";
     return `<button class="tab ${route.v === v ? "on" : ""}" onclick="go('${v}')"><span class="ti">${icon(t[2])}${badge}</span><span>${t[1]}</span></button>`;
   });
   html.splice(tabs.length / 2, 0, `<button class="tab-add" onclick="A.newClaim()" aria-label="记一笔"><span>${icon("plus")}</span></button>`);
@@ -840,12 +839,8 @@ function sidebarHtml() {
   if (state.canView) items.push(["approve", "审批", "approve"], ["stats", "月底统计", "stats"]);
   items.push(["notifs", "通知", "bell"], ["mine", "我的", "mine"]);
   const active = (TOP_VIEWS.indexOf(route.v) >= 0 || route.v === "notifs") ? route.v : ((backStack[0] || {}).v || "home");
-  // 顶上的品牌区显示当前公司；属于多个公司时可以点，弹出切换列表（跟 Slack 一样放左上角）
-  const co = state.company ? state.company.name : COMPANY_NAME;
-  const brand = multiCompany()
-    ? `<button class="dsb-brand switchable" onclick="A.pickCompany()" aria-label="当前公司 ${esc(state.company.short)}，点击切换"><div class="dsb-logo">${APP_LOGO}</div>
-        <div class="dsb-brand-main"><div class="dsb-name">${APP_NAME}</div><div class="dsb-co">${esc(state.company.short)}${icon("down")}</div></div>${otherCompanyAlert() ? `<span class="dot"></span>` : ""}</button>`
-    : `<div class="dsb-brand"><div class="dsb-logo">${APP_LOGO}</div><div><div class="dsb-name">${APP_NAME}</div><div class="dsb-co">${esc(co)}</div></div></div>`;
+  // 顶上的品牌区：公司 logo + 公司名称（管理员没填就只显示系统名）
+  const brand = `<div class="dsb-brand"><div class="dsb-logo">${appLogo()}</div><div><div class="dsb-name">${APP_NAME}</div>${state.company.name ? `<div class="dsb-co">${esc(state.company.name)}</div>` : ""}</div></div>`;
   return `<nav class="dsidebar">
     ${brand}
     <button class="btn dsb-new" onclick="A.newClaim()">${icon("plus")}记一笔</button>
@@ -867,8 +862,8 @@ function vLogin() {
   const installBtn = (isStandalone() || !isMobileDevice()) ? ""
     : `<button class="btn ghost block install-cta" onclick="A.install()">${icon("install")}安装到手机（像 App 一样用）</button>`;
   return `<div class="login-page"><div class="login-inner">
-    <div class="login-brand"><div class="login-logo">${APP_LOGO}</div>
-      <p class="login-company">${esc(COMPANY_NAME)}</p><h1 class="login-title">${esc(APP_NAME)}</h1></div>
+    <div class="login-brand"><div class="login-logo">${appLogo()}</div>
+      ${state.company.name ? `<p class="login-company">${esc(state.company.name)}</p>` : ""}<h1 class="login-title">${esc(APP_NAME)}</h1></div>
     <div class="login-card">
       <label class="lg-field"><span>手机号</span>
         <input id="lg-phone" inputmode="tel" autocomplete="username" placeholder="请输入手机号"></label>
@@ -882,8 +877,8 @@ function vLogin() {
 }
 function vWelcome() {
   return `<div class="login-page"><div class="login-inner"><div class="login-brand">
-    <div class="login-logo">${APP_LOGO}</div>
-    <p class="login-company">${esc(COMPANY_NAME)}</p><h1 class="login-title">${esc(APP_NAME)}</h1>
+    <div class="login-logo">${appLogo()}</div>
+    ${state.company.name ? `<p class="login-company">${esc(state.company.name)}</p>` : ""}<h1 class="login-title">${esc(APP_NAME)}</h1>
   </div></div></div>`;
 }
 
@@ -893,18 +888,10 @@ function tipHtml(ic, text, btn, js, closeJs) {
     <button class="act-btn" onclick="${js}">${esc(btn)}</button>
     <button class="tip-x" onclick="${closeJs}" aria-label="不再提示">✕</button></div>`;
 }
-function pushTipHtml() {
-  if (lsGet(PUSH_TIP_KEY) || state.pushOn) return "";
-  if (!pushSupported()) {
-    return (isIOS() && !isStandalone()) ? tipHtml("install", "装到主屏幕后，才能收到审批提醒", "怎么装", "A.install()", "A.hideTip()") : "";
-  }
-  if (Notification.permission !== "default") return "";
-  return tipHtml("bell", "开启通知，审批结果第一时间知道", "开启", "A.togglePush()", "A.hideTip()");
-}
 function claimRowHtml(c, opts) {
   opts = opts || {};
   const st = STATUS[c.status] || ["", ""];
-  const head = opts.showUser ? `${c.userName} · ${c.category}` : c.category;
+  const head = opts.showUser ? `${c.userName} · ${catText(c)}` : catText(c);
   const sub = [fmtDate(c.spentOn), c.reason || (opts.showUser ? "" : c.status === "pending" ? `等待${approverName()}审批` : c.approverName)].filter(Boolean).join(" · ");
   return `<button class="claim-row ${c.status}" onclick="A.openClaim('${c.id}')">
     <span class="cat-ic" style="${catStyle(c.category)}">${icon(catOf(c.category).ic)}</span>
@@ -942,42 +929,44 @@ function vHome() {
     <div class="hero-foot"><span class="hero-note">${waiting ? `待到账 <b>${money(waiting)}</b>` : "审批通过后，月底统一报销"}</span>
       <button class="hero-btn" onclick="A.newClaim()">${icon("plus")}记一笔</button></div>
   </section>`;
-  if (!list.length) return pushTipHtml() + hero + emptyHtml("receipt", "还没有报销记录");
+  if (!list.length) return hero + emptyHtml("receipt", "还没有报销记录");
   const seg = `<div class="seg">${[["all", "全部"], ["pending", "待审批"], ["approved", "已通过"], ["settled", "已报销"], ["rejected", "已驳回"]].map(t =>
     `<button class="${f === t[0] ? "on" : ""}" onclick="A.mineFilter('${t[0]}')">${t[1]}${counts[t[0]] ? ` <span class="seg-n">${counts[t[0]]}</span>` : ""}</button>`).join("")}</div>`;
   const body = shown.length ? groupByMonth(shown).map(g => `<section class="group">
       <div class="group-title">${fmtMonth(g.month)}<span class="right">${money(sumOf(g.items.filter(c => c.status !== "rejected")))}</span></div>
       <div class="card">${g.items.map(c => claimRowHtml(c)).join("")}</div></section>`).join("")
     : emptyHtml("receipt", "没有" + ({ pending: "待审批", approved: "已通过", settled: "已报销", rejected: "被驳回" }[f] || "") + "的报销");
-  return pushTipHtml() + hero + seg + body;
+  return hero + seg + body;
 }
 
 /* ================= 记一笔 / 修改 ================= */
-// 审批人由管理员任命，每个公司一个，提交时不用选（属于多个公司的人，表单顶上写着提交到哪个公司）
+// 审批人由管理员任命（最多两个，任意一个批），提交时不用选
 function newForm() {
-  return { id: null, category: "", amount: "", spentOn: todayStr(), reason: "", files: [] };
+  return { id: null, category: "", categoryNote: "", amount: "", spentOn: todayStr(), reason: "", files: [] };
 }
 function vForm() {
   const f = state.form;
   if (!f) return loadingHtml();
   const n = f.files.length + photoPending.length;
   return `<div class="form-wrap">
-    ${formCompanyHtml()}
     <section class="card amount-card">
       <label class="amount-label" for="f-amount">金额（元）</label>
       <div class="amount-box"><span class="amount-cur">¥</span>
         <input id="f-amount" class="amount-in" inputmode="decimal" placeholder="0.00" autocomplete="off" value="${esc(f.amount)}" oninput="A.amountInput(this)"></div>
       <div class="cat-chips" id="f-cats" role="radiogroup" aria-label="类别">${CATEGORIES.map(x =>
         `<button type="button" class="cat-chip ${f.category === x.k ? "on" : ""}" data-k="${x.k}" style="${catStyle(x.k)}" onclick="A.pickCat('${x.k}')">${icon(x.ic)}<span>${x.k}</span></button>`).join("")}</div>
+      ${f.category === "其他" ? `<label class="field cat-note"><span>具体是什么费用（必填）</span>
+        <input class="in" id="f-note" maxlength="30" autocomplete="off" placeholder="例如：打印资料、停车费" value="${esc(f.categoryNote)}"></label>` : ""}
     </section>
     <section class="group"><div class="card">
       <div class="field"><span>发生日期</span>${dateFieldHtml("f-date", f.spentOn)}</div>
       <label class="field"><span>事由 / 描述</span>
-        <textarea class="in" id="f-reason" rows="2" maxlength="500" placeholder="例如：去惠锦一厂送货；刀子 3 把、机油 1 桶">${esc(f.reason)}</textarea></label>
+        <textarea class="in" id="f-reason" rows="2" maxlength="500" placeholder="例如：去客户公司送资料；部门聚餐 5 人">${esc(f.reason)}</textarea></label>
     </div></section>
-    <section class="group"><div class="group-title">发票 / 凭证<span class="right" id="f-count">${n ? n + " 张" : "张数不限"}</span></div>
+    <section class="group"><div class="group-title">发票<span class="right" id="f-count">${n ? n + " 个文件" : "PDF 优先"}</span></div>
       <div class="card card-pad drop-zone" data-drop>
         <div class="photos-grid" id="f-photos">${pickerInner()}</div>
+        ${isMobileDevice() ? "" : `<div class="drop-hint">可以把 PDF 发票直接拖到这里，也收 JPG / PNG 照片</div>`}
       </div></section>
     <div class="submit-bar"><div class="submit-bar-in">
       <button class="btn" id="f-submit" onclick="A.submitForm()">${submitLabel()}</button>
@@ -1018,7 +1007,7 @@ function vClaim() {
   return `<div class="detail">
     <section class="card detail-head">
       <div class="dh-top"><span class="cat-ic lg" style="${catStyle(c.category)}">${icon(catOf(c.category).ic)}</span>
-        <div><div class="dh-cat">${esc(c.category)}</div><div class="dh-sub">${esc(c.userName)} · ${fmtDateFull(c.spentOn)}</div></div>
+        <div><div class="dh-cat">${esc(catText(c))}</div><div class="dh-sub">${esc(c.userName)} · ${fmtDateFull(c.spentOn)}</div></div>
         <span class="tag ${st[1]}">${st[0]}</span></div>
       <div class="dh-amount">${moneyHtml(c.amount, "xl")}</div>
       ${c.reason ? `<div class="dh-reason">${esc(c.reason)}</div>` : `<div class="dh-reason muted">没有填写事由</div>`}
@@ -1026,7 +1015,7 @@ function vClaim() {
       ${c.status === "approved" ? `<div class="note ok">${esc(c.approverName)} 已通过，等月底统一报销</div>` : ""}
       ${c.status === "settled" ? `<div class="note info">已报销${c.settledAt ? "（" + fmtStamp(c.settledAt) + "）" : ""}</div>` : ""}
     </section>
-    <section class="group"><div class="group-title">发票 / 凭证<span class="right">${c.files.length} 个文件</span></div>
+    <section class="group"><div class="group-title">发票<span class="right">${c.files.length} 个文件</span></div>
       <div class="card card-pad">${c.files.length ? `<div class="photos-grid lg">${photoThumbs(c.files)}</div>` : `<span class="muted">没有附发票</span>`}</div></section>
     <section class="group"><div class="card">
       ${kv("报销人", esc(c.userName))}${kv("审批人", c.approverName ? esc(c.approverName) : esc("等待" + approverName() + "审批"))}${kv("发生日期", fmtDateFull(c.spentOn))}
@@ -1048,7 +1037,7 @@ function apCardHtml(c) {
       <div class="ap-who"><div class="ap-name">${esc(c.userName)}</div><div class="ap-time">${fmtTime(c.createdAt)}提交</div></div>
       ${moneyHtml(c.amount, "lg")}</div>
     <div class="ap-body" onclick="A.openClaim('${c.id}')">
-      <div class="ap-meta"><span class="cat-pill" style="${catStyle(c.category)}">${icon(catOf(c.category).ic)}${esc(c.category)}</span><span class="ap-date">${fmtDate(c.spentOn)}</span></div>
+      <div class="ap-meta"><span class="cat-pill" style="${catStyle(c.category)}">${icon(catOf(c.category).ic)}${esc(catText(c))}</span><span class="ap-date">${fmtDate(c.spentOn)}</span></div>
       ${c.reason ? `<div class="ap-reason">${esc(c.reason)}</div>` : ""}</div>
     ${c.files.length ? `<div class="photos-grid sm">${photoThumbs(c.files)}</div>` : `<div class="ap-nofile">未附发票</div>`}
     ${acts}
@@ -1075,7 +1064,7 @@ function personHtml(p) {
   const top = p.cats.slice(0, 3).map(x => `${x.category} ${money(x.amount)}`).join("、") + (p.cats.length > 3 ? " 等" : "");
   const rows = p.claims.map(c => `<tr>
       <td>${fmtDateFull(c.spentOn)}</td>
-      <td><span class="cat-pill" style="${catStyle(c.category)}">${icon(catOf(c.category).ic)}${esc(c.category)}</span></td>
+      <td><span class="cat-pill" style="${catStyle(c.category)}">${icon(catOf(c.category).ic)}${esc(catText(c))}</span></td>
       <td class="reason" onclick="A.openClaim('${c.id}')">${esc(c.reason || "—")}</td>
       <td>${esc(c.approverName)}</td>
       <td class="r">${money(c.amount)}</td>
@@ -1113,7 +1102,8 @@ function vStats() {
     ${d.count ? catBarHtml(d.byCategory, d.total, "catbar") + legend : ""}
     ${d.pending.count ? `<div class="note warn">另有 ${d.pending.count} 笔待审批（${money(d.pending.amount)}）还没算进来</div>` : ""}
     ${d.count ? `<div class="stat-acts">${state.canAct ? `<button class="btn" onclick="A.settle('')">${icon("check")}全部已报销</button>` : ""}
-      <button class="btn ghost" onclick="A.exportStats()">${icon("download")}导出明细</button></div>` : ""}
+      <button class="btn ghost" onclick="A.exportStats()">${icon("download")}导出明细</button>
+      <button class="btn ghost" onclick="A.exportFiles()">${icon("file")}下载发票原件</button></div>` : ""}
   </section>`;
   const people = d.people.length
     ? `<section class="group"><div class="group-title">按报销人<span class="right">点开看明细</span></div>
@@ -1170,98 +1160,73 @@ function vMine() {
   const row = (ic, color, label, sub, right, js) => `<${js ? `button class="row-item tap" onclick="${js}"` : `div class="row-item"`}>
     <span class="row-ic" style="background:${color}">${icon(ic)}</span>
     <div class="row-main"><div class="row-label">${label}</div>${sub ? `<div class="row-sub">${sub}</div>` : ""}</div>${right}</${js ? "button" : "div"}>`;
-  let push = "";
-  if (pushSupported()) {
-    push = row("bell", "#FF9500", "系统推送", "App 没打开也能收到审批提醒",
-      `<button class="sw ${state.pushOn ? "on" : ""}" role="switch" aria-checked="${!!state.pushOn}" aria-label="系统推送" onclick="A.togglePush()"><i></i></button>`);
-  } else if (isIOS() && !isStandalone()) {
-    push = row("bell", "#FF9500", "系统推送", "iPhone 要先「添加到主屏幕」，从桌面图标打开后才能开启", "");
-  }
   const unread = state.counts.unread;
   return `<section class="card profile"><span class="avatar lg">${esc(initials(m.name))}</span>
       <div><div class="pf-name">${esc(m.name)}</div><div class="pf-sub">${esc(m.roleLabel || "")}${m.roleLabel ? " · " : ""}${esc(m.phone)}</div></div></section>
     <section class="group"><div class="card">
-      ${multiCompany() ? row("building", "#167A4C", "切换公司", "",
-        `${otherCompanyAlert() ? `<span class="dot-inline"></span>` : ""}<span class="row-value">${esc(state.company.short)}</span><span class="chev">${icon("chev")}</span>`,
-        "A.pickCompany()") : ""}
-      ${row("bell", "#167A4C", "通知", "", `${unread ? `<span class="badge">${cap99(unread)}</span>` : ""}<span class="chev">${icon("chev")}</span>`, "go('notifs')")}
-      ${push}
+      ${row("bell", "#2F6FEB", "通知", "", `${unread ? `<span class="badge">${cap99(unread)}</span>` : ""}<span class="chev">${icon("chev")}</span>`, "go('notifs')")}
       ${isStandalone() ? "" : row("install", "#34C759", isMobileDevice() ? "安装到手机" : "安装到电脑", "像 App 一样从桌面打开", `<span class="chev">${icon("chev")}</span>`, "A.install()")}
     </div></section>
-    ${(m.isAdmin || m.isApprover) ? `<section class="group"><div class="group-title">管理</div><div class="card">
-      ${m.isAdmin ? row("approve", "#167A4C", "审批人",
-        state.approver ? "负责审批所有人的报销、确认已报销" : "还没任命，暂时由你自己审批",
-        `<span class="row-value">${esc(state.approver ? state.approver.name : "未任命")}</span><span class="chev">${icon("chev")}</span>`,
-        "A.pickApprover()") : ""}
-      ${row("staff", "#0A84FF", "员工管理", "",
-        `<span class="chev">${icon("chev")}</span>`, "go('staffList')")}
+    ${m.isAdmin ? `<section class="group"><div class="group-title">管理</div><div class="card">
+      ${row("approve", "#2F6FEB", "审批人",
+        state.approvers.length ? "最多两个，任意一个批了就算" : "还没任命，暂时由管理员审批",
+        `<span class="row-value">${esc(state.approvers.length ? state.approvers.map(a => a.name).join("、") : "未任命")}</span><span class="chev">${icon("chev")}</span>`,
+        "A.pickApprovers()")}
+      ${row("staff", "#5E5CE6", "员工管理", "加人、发微信绑定码", `<span class="chev">${icon("chev")}</span>`, "go('staffList')")}
+      ${row("building", "#64748B", "公司名称和 logo", "", `<span class="row-value">${esc(state.company.name || "未填写")}</span><span class="chev">${icon("chev")}</span>`, "A.editCompany()")}
     </div></section>` : ""}
     <section class="group"><div class="group-title">账号</div><div class="card">
       ${row("gear", "#8E8E93", "修改密码", "", `<span class="chev">${icon("chev")}</span>`, "A.changePassword()")}
     </div></section>
     <section class="group"><div class="card"><button class="row-item tap danger-row" onclick="A.logout()"><div class="row-main"><div class="row-label">退出登录</div></div></button></div></section>`;
 }
-/* ================= 员工管理（管理员 + 审批人） ================= */
+/* ================= 员工管理（管理员） ================= */
+// 每行：姓名、角色、手机号、微信绑没绑；点一下弹出操作（编辑 / 发绑定码 / 解绑 / 删除）
 function vStaffList() {
   const d = state.staffList;
   if (!d) return loadingHtml();
   if (!d.list.length) return emptyHtml("staff", "还没有员工", "点右上角「+」加第一个");
-  // 管理员能看到每个人属于哪些公司。u.canEdit 是服务端说的能不能改他的账号（还属于别的公司的人只有管理员能改）；
-  // 删除 = 移出本公司，谁都能做，只是审批人碰不了管理员账号
-  const coNames = (u) => d.canAssign && d.companies.length > 1 && u.role !== "admin"
-    ? " · " + d.companies.filter(c => u.companyIds.indexOf(c.id) >= 0)
-      .map(c => c.short + (u.viewerIds.indexOf(c.id) >= 0 ? "（只查看）" : "")).join("、") : "";
-  return `<div class="card">${d.list.map((u) => {
-    const main = `<span class="row-ic" style="background:#0A84FF">${icon("staff")}</span>
-      <div class="row-main"><div class="row-label">${esc(u.name)}</div>
-        <div class="row-sub">${esc(u.roleLabel || "")} · ${esc(u.phone)}${esc(coNames(u))}</div></div>`;
-    const body = u.canEdit
-      ? `<button class="tap" onclick="A.editStaff('${u.id}')" aria-label="编辑 ${esc(u.name)}"
-      style="display:flex;align-items:center;gap:12px;flex:1;min-width:0;cursor:pointer;background:none;border:0;padding:0;margin:0;text-align:left;font:inherit;color:inherit">
-      ${main}
-    </button>`
-      : `<div style="display:flex;align-items:center;gap:12px;flex:1;min-width:0">${main}</div>`;
-    const del = me().isAdmin || u.role !== "admin"
-      ? `<button class="icon-btn row-del" onclick="A.removeStaff('${u.id}')" aria-label="删除 ${esc(u.name)}">${icon("trash")}</button>` : "";
-    return `<div class="row-item">${body}${del}</div>`;
+  const tip = `<div class="note info staff-tip">员工第一次打开小程序时，填手机号和你发给他的 6 位绑定码就能绑定微信，以后打开自动登录。</div>`;
+  return tip + `<div class="card">${d.list.map(u => {
+    const wx = u.wxBound ? `<span class="tag ok">已绑定微信</span>`
+      : u.bindCodeExp ? `<span class="tag warn">绑定码已发，${fmtDate(ymdOf(u.bindCodeExp))}前有效</span>` : `<span class="tag done">未绑定微信</span>`;
+    return `<button class="row-item tap" onclick="A.staffMenu('${u.id}')">
+      <span class="row-ic" style="background:${u.role === "employee" ? "#5E5CE6" : "#2F6FEB"}">${icon("staff")}</span>
+      <div class="row-main"><div class="row-label">${esc(u.name)}${u.role !== "employee" ? `<span class="role-pill">${esc(u.roleLabel)}</span>` : ""}</div>
+        <div class="row-sub">${esc(u.phone)}</div></div>${wx}<span class="chev">${icon("chev")}</span></button>`;
   }).join("")}</div>`;
 }
-
-/* ================= 系统推送 ================= */
-function b64ToU8(base64) {
-  const pad4 = "=".repeat((4 - base64.length % 4) % 4);
-  const raw = atob((base64 + pad4).replace(/-/g, "+").replace(/_/g, "/"));
-  const out = new Uint8Array(raw.length);
-  for (let i = 0; i < raw.length; i++) out[i] = raw.charCodeAt(i);
-  return out;
-}
-async function refreshPushState() {
-  if (!pushSupported()) { state.pushOn = false; return; }
-  try {
-    const reg = await navigator.serviceWorker.getRegistration();
-    state.pushOn = !!(reg && await reg.pushManager.getSubscription());
-  } catch (e) { state.pushOn = false; }
+function ymdOf(ms) { const d = new Date(ms); return `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}`; }
+// 绑定码只在生成时显示这一次：大号显示 + 复制按钮，提示怎么发给员工
+function showBindCode(name, code, exp) {
+  modal({
+    title: `${name} 的微信绑定码`, okText: "复制", cancelText: "关闭",
+    html: `<div class="bind-code num">${esc(code.slice(0, 3))} ${esc(code.slice(3))}</div>
+      <div class="m-body">${fmtDateFull(ymdOf(exp))}前有效，只能用一次。把这个码发给 ${esc(name)}，
+        让他打开小程序，填手机号和这个码就绑定好了。<br>这个码只显示这一次，忘了就重新生成。</div>`,
+    onOk: async () => {
+      try { await navigator.clipboard.writeText(code); toast("已复制"); } catch (e) { toast("复制不了，请手动记下"); }
+      return false;
+    }
+  });
 }
 
 /* ================= 轮询角标 ================= */
-// sent：这次 /me 请求带的公司。返回 true 表示当前公司被服务端改掉了（刚被移出原来的公司），调用方要重新加载页面
-function applyMe(r, sent) {
+function applyMe(r) {
   state.me = r.user; state.counts = r.counts;
-  state.canView = !!r.canView; state.canAct = !!r.canAct; state.approver = r.approver || null;
-  return applyCompany(r, sent);
+  state.canView = !!r.canView; state.canAct = !!r.canAct; state.approvers = r.approvers || [];
+  if (r.company) state.company = r.company;
 }
 async function refreshCounts() {
   if (!state.token || document.hidden) return;
   try {
-    const sent = companyId();
     const r = await api("GET", "/me");
-    if (companyId() !== sent) return;      // 请求期间切了公司：这份是上一个公司的结果，丢掉
     const changed = r.counts.toApprove !== state.counts.toApprove || r.counts.unread !== state.counts.unread
       || !!r.canView !== state.canView || !!r.canAct !== state.canAct
-      || (r.approver ? r.approver.id : "") !== (state.approver ? state.approver.id : "")
-      || JSON.stringify(r.companies) !== JSON.stringify(state.companies);
-    if (applyMe(r, sent)) { resetCompanyData(); go(TOP_VIEWS.indexOf(route.v) >= 0 ? route.v : "home"); return; }
-    if (!changed || modalState || state.needPick) return;
+      || JSON.stringify(r.approvers) !== JSON.stringify(state.approvers)
+      || JSON.stringify(r.company) !== JSON.stringify(state.company);
+    applyMe(r);
+    if (!changed || modalState) return;
     if (route.v === "approve" && state.approvals.tab === "pending") await loadView("approve").catch(() => { });
     if (route.v !== "form") render();           // 正在填表时不重绘，免得打断输入
   } catch (e) { }
@@ -1281,11 +1246,10 @@ const A = {
       const r = await api("POST", "/login", { phone: phone.trim(), password: pass });
       state.token = r.token; lsSet(TOKEN_KEY, r.token);
       showWelcome = true; render();
-      lsSet(COMPANY_KEY, null);       // 新登录：属于多个公司的先选一次，只属于一个的直接进
       const res = await Promise.all([api("GET", "/me"), sleep(700)]);
-      applyMe(res[0], "");
-      showWelcome = false; startPoll(); refreshPushState();
-      if (multiCompany()) { lsSet(PICK_KEY, "1"); state.needPick = true; render(); } else go("home");
+      applyMe(res[0]);
+      showWelcome = false; startPoll();
+      go("home");
     } catch (e) {
       showWelcome = false; render();
       toast(errMsg(e, "登录失败"));
@@ -1295,25 +1259,14 @@ const A = {
     modal({ title: "退出登录？", body: "下次需要重新输入手机号和密码。", danger: true, okText: "退出", onOk: () => A.forceLogout() });
   },
   forceLogout() {
-    // 退出时把这台设备的推送订阅也退掉，免得换人登录后这台手机还收到上一个人的通知
-    if (state.token && pushSupported()) {
-      const tok = state.token;
-      navigator.serviceWorker.getRegistration().then(reg => reg && reg.pushManager.getSubscription()).then(sub => {
-        if (!sub) return;
-        fetch("/api/push/unsubscribe", { method: "POST", headers: { Authorization: "Bearer " + tok, "Content-Type": "application/json" },
-          body: JSON.stringify({ endpoint: sub.endpoint }) }).catch(() => { });
-        return sub.unsubscribe();
-      }).catch(() => { });
-    }
-    state.pushOn = false;
     stopPoll(); dropForm();
     state.token = null; state.me = null;
     state.mine = state.approvers = state.notifs = state.claim = state.settlements = null;
     state.approvals = { tab: "pending", list: null };
     state.stats = { month: "", data: null, open: {} };
-    state.counts = { toApprove: 0, unread: 0 }; state.canView = false; state.canAct = false; state.approver = null; state.lastExport = null;
-    state.company = state.companies = state.staffList = null; state.needPick = false;
-    lsSet(TOKEN_KEY, null); lsSet(COMPANY_KEY, null); lsSet(PICK_KEY, null);
+    state.counts = { toApprove: 0, unread: 0 }; state.canView = false; state.canAct = false; state.approvers = []; state.lastExport = null;
+    state.staffList = null;
+    lsSet(TOKEN_KEY, null);
     backStack = []; route = { v: "home", id: null };
     closeModal(); if (lightbox) closeLightboxNow(0, 0, false);
     render();
@@ -1321,7 +1274,6 @@ const A = {
 
   /* ---- 首页 ---- */
   mineFilter(k) { state.mineFilter = k; render(); },
-  hideTip() { lsSet(PUSH_TIP_KEY, "1"); render(); },
   // 在已经加载过的各个列表里找这张单（详情页秒开；审批/报销时取它的版本号）
   findClaim(id) {
     const pools = [state.claim ? [state.claim] : null, state.mine, state.approvals.list]
@@ -1352,7 +1304,7 @@ const A = {
     const c = state.claim; if (!c) return;
     dropForm();
     state.form = {
-      id: c.id, category: c.category, amount: (c.amount / 100).toFixed(2).replace(/\.00$/, ""),
+      id: c.id, category: c.category, categoryNote: c.categoryNote || "", amount: (c.amount / 100).toFixed(2).replace(/\.00$/, ""),
       spentOn: c.spentOn, reason: c.reason, files: c.files.map(x => ({ id: x.id, name: x.name, type: x.type, url: x.url }))
     };
     go("form", c.id);
@@ -1362,6 +1314,7 @@ const A = {
     if ($("f-amount")) f.amount = $("f-amount").value.trim();
     if ($("f-date")) f.spentOn = $("f-date").value;
     if ($("f-reason")) f.reason = $("f-reason").value;
+    if ($("f-note")) f.categoryNote = $("f-note").value.trim();
   },
   amountInput(el) {
     // 只留数字和一个小数点、最多两位小数。全角数字转半角；中文句号、全角点、逗号都当小数点
@@ -1376,7 +1329,10 @@ const A = {
   },
   pickCat(k) {
     if (!state.form) return;
+    const was = state.form.category;
     state.form.category = k;
+    // 切到 / 切出「其他」要多出 / 收起说明框，整页重画（render 会先把正在填的内容收回 state）
+    if ((was === "其他") !== (k === "其他")) { render(); if (k === "其他" && $("f-note")) $("f-note").focus(); return; }
     document.querySelectorAll("#f-cats .cat-chip").forEach(b => b.classList.toggle("on", b.getAttribute("data-k") === k));
   },
   syncDateLabel(id) {
@@ -1393,10 +1349,10 @@ const A = {
   },
   queuePhotos(files) {
     const f = state.form; if (!f || f.submitting || !files.length) return;   // 提交中改了也存不进去，干脆不让动
-    const ok = files.filter(looksLikeImage);
+    const ok = files.filter(x => isPdf(x) || looksLikeImage(x));
     const room = Math.max(0, MAX_FILES - f.files.length - photoPending.length);
-    if (ok.length < files.length) toast("只支持图片，其他文件已跳过");
-    else if (ok.length > room) toast(`一张报销单最多 ${MAX_FILES} 张，多出的 ${ok.length - room} 张没有添加`);
+    if (ok.length < files.length) toast("只支持 PDF 和图片，其他文件已跳过");
+    else if (ok.length > room) toast(`一张报销单最多 ${MAX_FILES} 个文件，多出的 ${ok.length - room} 个没有添加`);
     ok.slice(0, room).forEach(file => {
       const it = { id: ++photoSeq, status: "wait", pct: 0, file, name: file.name || "" };
       photoPending.push(it); processPhoto(it);
@@ -1432,6 +1388,7 @@ const A = {
     const amountEl = $("f-amount");
     if (!/^\d+(\.\d{1,2})?$/.test(f.amount) || Number(f.amount) <= 0) { toast("请填写金额"); if (amountEl) amountEl.focus(); return; }
     if (!f.category) return toast("请选择类别");
+    if (f.category === "其他" && !f.categoryNote) { toast("选了「其他」，请写明是什么费用"); if ($("f-note")) $("f-note").focus(); return; }
     if (!f.spentOn) return toast("请选择日期");
     const busy = photosBusyMsg(); if (busy) return toast(busy);
     const btn = $("f-submit");
@@ -1440,7 +1397,7 @@ const A = {
     if (grid) grid.classList.add("locked");
     if (btn) { btn.disabled = true; btn.textContent = "提交中…"; }
     try {
-      const body = { category: f.category, amount: f.amount, spentOn: f.spentOn, reason: f.reason || "", files: f.files.map(x => x.id) };
+      const body = { category: f.category, categoryNote: f.category === "其他" ? f.categoryNote : "", amount: f.amount, spentOn: f.spentOn, reason: f.reason || "", files: f.files.map(x => x.id) };
       const r = await api(f.id ? "PUT" : "POST", f.id ? "/claims/" + f.id : "/claims", body);
       toast(r.claim.status === "approved" ? "已记录（直接通过）" : `已提交，等待${approverName()}审批`);
       if (f.id) state.claim = r.claim;
@@ -1452,29 +1409,62 @@ const A = {
       toast(errMsg(e, "提交失败"));
     }
   },
-  /* ---- 任命审批人（仅管理员） ---- */
-  async pickApprover() {
+  /* ---- 任命审批人（管理员）：最多两个，任意一个批了就算 ---- */
+  async pickApprovers() {
     let d;
-    try { d = await api("GET", "/approver"); }
+    try { d = await api("GET", "/approvers"); }
     catch (e) { toast(errMsg(e, "打不开名单")); return; }
-    const cur = d.approver ? d.approver.id : "";
-    const opt = (id, name, sub) => `<label class="pick"><input type="radio" name="bx-ap" value="${esc(id)}"${id === cur ? " checked" : ""}>
-      <span class="pick-main"><span class="pick-name">${esc(name)}</span>${sub ? `<span class="pick-sub">${esc(sub)}</span>` : ""}</span></label>`;
-    const list = [opt("", "先不任命", "由管理员自己审批")].concat(d.staff.map(u => opt(u.id, u.name, u.roleLabel))).join("");
+    const cur = d.approvers.map(a => a.id);
+    const list = d.staff.map(u => `<label class="pick"><input type="checkbox" name="bx-ap" value="${esc(u.id)}"${cur.indexOf(u.id) >= 0 ? " checked" : ""}
+        onchange="A.limitApprovers(this, ${d.max})">
+      <span class="pick-main"><span class="pick-name">${esc(u.name)}</span><span class="pick-sub">${esc(u.roleLabel)}</span></span></label>`).join("");
     modal({
-      title: multiCompany() ? `谁负责审批${state.company.short}的报销？` : "谁负责审批报销？", okText: "保存",
-      html: `<div class="m-body">${multiCompany() ? "每个公司一个审批人，候选名单只有本公司的人" : "全公司只有一个审批人"}。被任命的人能审批、确认已报销；你以后只能查看。</div>
-        <div class="pick-list">${list}</div>`,
+      title: "谁负责审批报销？", okText: "保存",
+      html: `<div class="m-body">最多选 ${d.max} 个，可以只选一个。员工提交后两个人都会收到通知，<b>任意一个</b>通过或驳回就算数；
+        审批人自己的报销交给另一个人批。一个都不选 = 由管理员审批。</div><div class="pick-list">${list}</div>`,
       onOk: async () => {
-        const el = document.querySelector('input[name="bx-ap"]:checked');
-        const id = el ? el.value : cur;
-        if (id === cur) return;
-        const r = await api("PUT", "/approver", { userId: id });
-        toast(r.approver ? `已任命 ${r.approver.name} 为审批人` : "已取消任命，暂时由你审批");
+        const ids = Array.prototype.map.call(document.querySelectorAll('input[name="bx-ap"]:checked'), el => el.value);
+        const r = await api("PUT", "/approvers", { userIds: ids });
+        toast(r.approvers.length ? "审批人：" + r.approvers.map(a => a.name).join("、") : "已取消任命，由管理员审批");
         await refreshCounts();
         render();
       }
     });
+  },
+  limitApprovers(el, max) {
+    if (el.checked && document.querySelectorAll('input[name="bx-ap"]:checked').length > max) { el.checked = false; toast(`最多 ${max} 个审批人`); }
+  },
+  /* ---- 公司名称和 logo（管理员） ---- */
+  editCompany() {
+    const c = state.company;
+    modal({
+      title: "公司名称和 logo", okText: "保存",
+      html: `<div class="card">
+          <label class="field"><span>公司名称（显示在登录页、侧边栏和小程序顶部，可以不填）</span>
+            <input class="in" id="co-name" maxlength="40" autocomplete="off" value="${esc(c.name)}" placeholder="例如：某某有限公司 财务部"></label>
+          <div class="field"><span>logo（PNG / JPG，1MB 以内，方形最好）</span>
+            <div class="co-logo-row"><span class="co-logo-prev">${appLogo()}</span>
+              <label class="btn ghost mini"><input type="file" accept="image/png,image/jpeg,image/webp" hidden onchange="A.uploadLogo(this)">上传</label>
+              ${c.logoUrl ? `<button class="btn ghost danger mini" onclick="A.removeLogo()">删除</button>` : ""}</div></div>
+        </div>`,
+      onOk: async () => {
+        const r = await api("PUT", "/settings", { companyName: ($("co-name") || {}).value || "" });
+        state.company = r; toast("已保存"); render();
+      }
+    });
+  },
+  async uploadLogo(input) {
+    const file = input.files && input.files[0]; input.value = "";
+    if (!file) return;
+    if (file.size > 1024 * 1024) return toast("logo 不能超过 1MB");
+    const fd = new FormData(); fd.append("file", file);
+    try { state.company = await xhrUpload("/api/settings/logo", fd, { timeout: 30000 }); }
+    catch (e) { return toast(errMsg(e, "上传失败")); }
+    toast("logo 已更新"); render(); A.editCompany();
+  },
+  async removeLogo() {
+    try { state.company = await api("DELETE", "/settings/logo"); } catch (e) { return toast(errMsg(e)); }
+    toast("已删除 logo"); render(); A.editCompany();
   },
   /* ---- 改自己的密码 ---- */
   changePassword() {
@@ -1491,70 +1481,80 @@ const A = {
       }
     });
   },
-  /* ---- 新增 / 编辑员工（管理员 + 审批人），两个弹窗共用一套表单 ---- */
+  /* ---- 员工管理（管理员）：新增 / 编辑共用一个表单；绑定码、解绑、删除在操作菜单里 ---- */
   async addStaff() {
-    let d;
-    try { d = await api("GET", "/staff"); }
-    catch (e) { toast(errMsg(e, "打不开")); return; }
+    let d = state.staffList;
+    if (!d) { try { d = state.staffList = await api("GET", "/staff"); } catch (e) { toast(errMsg(e, "打不开")); return; } }
     A.staffModal(null, d);
+  },
+  staffMenu(id) {
+    const d = state.staffList;
+    const u = d && d.list.find(x => x.id === id);
+    if (!u) return;
+    if (!u.canEdit) return toast("只有超级管理员能修改管理员账号");
+    const item = (js, label, cls) => `<button class="row-item tap ${cls || ""}" onclick="${js}"><div class="row-main"><div class="row-label">${label}</div></div></button>`;
+    modal({
+      title: u.name, noOk: true, cancelText: "关闭",
+      html: `<div class="card">
+        ${item(`A.editStaff('${u.id}')`, "编辑资料 / 重置网页密码")}
+        ${item(`A.newBindCode('${u.id}')`, u.wxBound ? "生成新的绑定码（换微信时用）" : "生成绑定码")}
+        ${u.wxBound ? item(`A.unbindStaff('${u.id}')`, "解绑微信", "danger-row") : ""}
+        ${u.role !== "superadmin" && u.id !== me().id ? item(`A.removeStaff('${u.id}')`, "删除员工", "danger-row") : ""}
+      </div>`
+    });
   },
   editStaff(id) {
     const d = state.staffList;
-    const u = d && d.list.find((x) => x.id === id);
-    if (!u) { toast("没找到这个员工"); return; }
-    A.staffModal(u, d);
+    const u = d && d.list.find(x => x.id === id);
+    if (u) A.staffModal(u, d);
   },
-  // u 为空是新增：初始密码固定 123456；编辑时多一个「新密码」，留空不改。
-  // d 是 /staff 的返回：只有管理员（canAssign）能选「管理员」岗位、能勾所属公司（新增时默认勾当前公司）
+  // u 为空是新增：网页初始密码 123456，同时生成微信绑定码；编辑时多一个「新密码」，留空不改。
+  // 只有超级管理员能选「管理员」角色；超级管理员自己的角色不能改
   staffModal(u, d) {
-    const roleOpt = (k, label) => `<option value="${esc(k)}"${u && k === u.role ? " selected" : ""}>${esc(label)}</option>`;
-    const roleOpts = (d.canAssign ? [roleOpt("admin", "管理员")] : []).concat(d.roles.map(r => roleOpt(r.k, r.label))).join("");
-    const pickCos = d.canAssign && d.companies.length > 1;
-    const coOn = (c) => u ? u.companyIds.indexOf(c.id) >= 0 : c.id === state.company.id;
-    const coView = (c) => !!u && u.viewerIds.indexOf(c.id) >= 0;
+    const roles = u && u.role === "superadmin" ? [["superadmin", "超级管理员"]]
+      : [["employee", "员工"]].concat(d.canSetAdmin || (u && u.role === "admin") ? [["admin", "管理员"]] : []);
     modal({
       title: u ? "编辑员工" : "新增员工", okText: "保存",
-      html: `${u ? "" : `<div class="m-body">填手机号、岗位，保存后立刻能登录，初始密码是 123456（员工自己登录后可以在「我的」里改）。</div>`}
+      html: `${u ? "" : `<div class="m-body">保存后会生成一个 6 位绑定码，发给员工，他在小程序里填手机号和这个码就能绑定微信。电脑网页的初始密码是 123456。</div>`}
         <div class="card">
           <label class="field"><span>姓名</span><input class="in" id="st-name" maxlength="40" autocomplete="off" value="${esc(u ? u.name : "")}"></label>
           <label class="field"><span>手机号</span><input class="in" id="st-phone" type="tel" inputmode="numeric" maxlength="11" autocomplete="off" value="${esc(u ? u.phone : "")}"></label>
-          ${u ? `<label class="field"><span>新密码</span><input class="in" id="st-pw" type="password" maxlength="64" autocomplete="new-password" placeholder="不改就留空"></label>` : ""}
-          <label class="field"><span>岗位</span><select class="in" id="st-role">${roleOpts}</select></label>
-          ${pickCos ? `<div class="field"><span>所属公司（管理员岗位不用勾，默认全部）。「只查看」= 能记一笔，还能看这个公司的审批、统计、导出明细，不能审批</span>
-            <div class="co-checks rows">${d.companies.map(c => `<div class="co-row">
-              <label class="co-check"><input type="checkbox" name="st-co" value="${c.id}"${coOn(c) ? " checked" : ""}>${esc(c.short)}</label>
-              <select class="in co-access" id="st-view-${c.id}" aria-label="${esc(c.short)}的身份">
-                <option value="">正常</option><option value="1"${coView(c) ? " selected" : ""}>只查看</option></select></div>`).join("")}</div></div>` : ""}
+          ${u ? `<label class="field"><span>网页登录新密码</span><input class="in" id="st-pw" type="password" maxlength="64" autocomplete="new-password" placeholder="不改就留空"></label>` : ""}
+          <label class="field"><span>角色</span><select class="in" id="st-role">${roles.map(r => `<option value="${r[0]}"${u && u.role === r[0] ? " selected" : ""}>${r[1]}</option>`).join("")}</select></label>
         </div>`,
       onOk: async () => {
-        const val = (k) => { const el = $(k); return el ? el.value.trim() : ""; };
+        const val = k => { const el = $(k); return el ? el.value.trim() : ""; };
         const body = { name: val("st-name"), phone: val("st-phone"), role: val("st-role") };
         if (u && val("st-pw")) body.password = val("st-pw");
-        if (pickCos) body.companies = Array.prototype.map.call(document.querySelectorAll('input[name="st-co"]:checked'),
-          el => ({ id: el.value, viewer: val("st-view-" + el.value) === "1" }));
         const r = await api(u ? "PUT" : "POST", u ? "/staff/" + u.id : "/staff", body);
-        // 手机号原来就是别的公司的员工：服务端把他加进来，沿用原账号
-        const into = (body.companies || [{ id: state.company.id }]).map(x => (d.companies.find(c => c.id === x.id) || state.company).short).join("、");
-        toast(r.joined ? `${r.user.name} 原来就有账号，已加入${into}，沿用原来的账号和密码`
-          : u ? `已保存 ${r.user.name}` : `已添加 ${r.user.name}（${r.user.roleLabel}），初始密码 123456`);
-        if (route.v === "staffList") { state.staffList = await api("GET", "/staff"); render(); }
+        state.staffList = await api("GET", "/staff");
+        if (route.v === "staffList") render();
+        if (!u) { showBindCode(r.user.name, r.bindCode, r.bindCodeExp); return false; }
+        toast("已保存 " + r.user.name);
       }
     });
   },
-  // 删除 = 移出当前公司；他还属于别的公司就只是移出，一个都不剩才停用账号
-  removeStaff(id) {
-    const d = state.staffList;
-    const u = d && d.list.find((x) => x.id === id);
-    const others = !!u && u.role !== "admin" && u.companyIds.length > 1;
+  async newBindCode(id) {
+    const u = (state.staffList.list || []).find(x => x.id === id);
+    let r;
+    try { r = await api("POST", `/staff/${id}/bind-code`); } catch (e) { return toast(errMsg(e)); }
+    state.staffList = await api("GET", "/staff"); render();
+    showBindCode(u ? u.name : "", r.code, r.expiresAt);
+  },
+  unbindStaff(id) {
+    const u = (state.staffList.list || []).find(x => x.id === id);
     modal({
-      title: others ? `把 ${u.name} 移出${state.company.short}？` : `删除员工${u ? " " + u.name : ""}？`,
-      body: others ? "他在其他公司的账号照常能用；在本公司提交过的报销记录还留着。" : "删除后这个账号不能再登录；他提交过的报销记录还留着。",
-      danger: true, okText: others ? "移出" : "删除",
-      onOk: async () => {
-        const r = await api("DELETE", "/staff/" + id);
-        toast(r.deactivated ? "已删除" : "已移出" + state.company.short);
-        state.staffList = await api("GET", "/staff"); render();
-      }
+      title: `解绑 ${u ? u.name : ""} 的微信？`, danger: true, okText: "解绑",
+      body: "他所有已登录的设备（小程序、网页）会立刻退出。换了微信或丢了手机时用，解绑后再生成绑定码让他重新绑定。",
+      onOk: async () => { await api("POST", `/staff/${id}/unbind`); toast("已解绑"); state.staffList = await api("GET", "/staff"); render(); }
+    });
+  },
+  removeStaff(id) {
+    const u = (state.staffList.list || []).find(x => x.id === id);
+    modal({
+      title: `删除员工${u ? " " + u.name : ""}？`, danger: true, okText: "删除",
+      body: "删除后这个账号不能再登录，微信绑定一起解除；他提交过的报销记录还留着。",
+      onOk: async () => { await api("DELETE", "/staff/" + id); toast("已删除"); state.staffList = await api("GET", "/staff"); render(); }
     });
   },
   deleteClaim(id) {
@@ -1669,17 +1669,20 @@ const A = {
       }
     });
   },
-  // 把统计页当前显示的单子导出成一个 Excel（发票图片嵌在表格里），不影响任何数据
-  async exportStats() {
+  // 把统计页当前显示的单子导出成一个 Excel（照片嵌在表格里，PDF 写文件名），不影响任何数据
+  exportStats() { return A.download("/api/export", "报销明细.xlsx"); },
+  // 发票原件打成一个 zip（每人一个文件夹）
+  exportFiles() { return A.download("/api/export-files", "发票原件.zip"); },
+  async download(url, fallbackName) {
     const d = state.stats.data;
     if (!d || !d.count) return;
     const ids = d.people.reduce((a, p) => a.concat(p.claims.map(c => c.id)), []);
     toast("正在导出…", true);
     let r;
     try {
-      r = await fetch("/api/export", {
+      r = await fetch(url, {
         method: "POST",
-        headers: Object.assign({ Authorization: "Bearer " + state.token, "Content-Type": "application/json" }, companyHeader()),
+        headers: { Authorization: "Bearer " + state.token, "Content-Type": "application/json" },
         body: JSON.stringify({ ids })
       });
     } catch (e) { return toast("网络不通，导出失败"); }
@@ -1688,7 +1691,7 @@ const A = {
       return toast((j && j.error) || "导出失败");
     }
     const blob = await r.blob();
-    const name = fileNameFromDisposition(r.headers.get("Content-Disposition")) || "报销明细.xlsx";
+    const name = fileNameFromDisposition(r.headers.get("Content-Disposition")) || fallbackName;
     const ok = await saveBlob(blob, name);
     toast(ok ? "已导出" : "没有保存");
   },
@@ -1706,24 +1709,6 @@ const A = {
       api("POST", `/notifications/${id}/read`).catch(() => { });
     }
     if (claimId) A.openClaim(claimId); else render();
-  },
-  async togglePush() {
-    if (!pushSupported()) return toast(isIOS() && !isStandalone() ? "iPhone 要先添加到主屏幕，从桌面图标打开后再开启" : "这个浏览器不支持系统推送");
-    try {
-      const reg = await navigator.serviceWorker.ready;
-      const cur = await reg.pushManager.getSubscription();
-      if (cur) {
-        await api("POST", "/push/unsubscribe", { endpoint: cur.endpoint }).catch(() => { });
-        await cur.unsubscribe().catch(() => { });
-        state.pushOn = false; render(); return toast("已关闭系统推送");
-      }
-      const perm = await Notification.requestPermission();
-      if (perm !== "granted") { lsSet(PUSH_TIP_KEY, "1"); render(); return toast("没有通知权限，可以在浏览器或系统设置里打开"); }
-      const k = await api("GET", "/push/public-key");
-      const sub = await reg.pushManager.subscribe({ userVisibleOnly: true, applicationServerKey: b64ToU8(k.key) });
-      await api("POST", "/push/subscribe", { subscription: sub.toJSON() });
-      state.pushOn = true; render(); toast("已开启，有新审批或结果会提醒你");
-    } catch (e) { toast("开启失败：" + errMsg(e, "未知原因")); }
   },
 
   /* ---- 安装到主屏 ---- */
@@ -1783,7 +1768,6 @@ const A = {
 };
 
 /* ================= 启动 ================= */
-Object.assign(A, COMPANY_ACTIONS);       // 切换公司 / 选公司（company.js）
 window.go = go; window.goBack = goBack; window.A = A;
 window.addEventListener("beforeinstallprompt", (e) => { e.preventDefault(); deferredInstall = e; });
 window.addEventListener("appinstalled", () => { deferredInstall = null; toast("已安装到桌面"); });
@@ -1793,7 +1777,7 @@ document.addEventListener("keydown", (e) => {
   if (route.v === "form" && (e.metaKey || e.ctrlKey) && e.key === "Enter") A.submitForm();
 });
 
-// 电脑上把发票图片拖进发票框，或截图后 Ctrl+V 粘贴（跟单系统同一个做法）。
+// 电脑上把 PDF / 发票图片拖进发票框，或截图后 Ctrl+V 粘贴。
 // 只拦拖进来的文件：拖到框外也不会让浏览器直接打开文件、把填了一半的表单冲掉；拖文字进输入框照常
 (function setupDropPaste() {
   const zoneOf = t => t && t.closest ? t.closest("[data-drop]") : null;
@@ -1818,28 +1802,24 @@ document.addEventListener("keydown", (e) => {
 })();
 
 (async function boot() {
-  // 系统推送点进来会带 ?v=approve&c=bd 之类的参数：c 是哪个公司的事（先切过去，服务端会核对属不属于），v 决定进哪一页
+  // ?v=approve 之类的参数直接进那一页
   let startV = "";
   try {
-    const q = new URLSearchParams(location.search);
-    startV = q.get("v") || "";
-    if (q.get("c") && state.token) lsSet(COMPANY_KEY, q.get("c"));
+    startV = new URLSearchParams(location.search).get("v") || "";
     if (location.search) history.replaceState(null, "", "/");
   } catch (e) { }
+  // 公司名称和 logo 登录页就要用，先拉（失败了就用默认的）
+  const pub = api("GET", "/settings/public").then(r => { state.company = { name: r.name, logoUrl: r.logoUrl }; }).catch(() => { });
   if (state.token) {
     showWelcome = true; render();
-    const sent = companyId();
-    const p = api("GET", "/me").then(r => applyMe(r, sent)).catch(e => {
+    const p = api("GET", "/me").then(r => applyMe(r)).catch(e => {
       if (e && e.network) toast("网络不通，请检查网络后刷新", true);
     });
-    await Promise.all([p, sleep(700)]);
-  }
+    await Promise.all([p, pub, sleep(700)]);
+  } else await pub;
   showWelcome = false;
   if (me()) {
     startPoll();
-    refreshPushState().then(() => { if (route.v === "home" || route.v === "mine") render(); });
-    // 新登录后还没选公司就关了 App：接着选
-    if (multiCompany() && lsGet(PICK_KEY)) { state.needPick = true; render(); return; }
     go(TOP_VIEWS.indexOf(startV) >= 0 ? startV : "home");
   } else {
     render();
